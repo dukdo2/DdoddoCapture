@@ -1,0 +1,90 @@
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace DdoddoCapture;
+
+internal enum CaptureMode { Free, Window, Full }
+
+internal sealed class AppSettings
+{
+    /// <summary>PrtSc 를 눌렀을 때 실행할, 가장 최근에 쓴 캡처 방식.</summary>
+    public CaptureMode LastMode { get; set; } = CaptureMode.Free;
+    /// <summary>자유 캡처에서 마지막에 쓴 모양(false: 사각형, true: 자유형).</summary>
+    public bool LastLasso { get; set; }
+    public string SaveFolder { get; set; } = DefaultSaveFolder;
+    public string FileNamePattern { get; set; } = "캡처_{0:yyyyMMdd_HHmmss}";
+    public bool AutoSave { get; set; } = true;
+    public bool CopyToClipboard { get; set; } = true;
+    public bool ShowPreview { get; set; } = true;
+    public bool IncludeCursor { get; set; } = false;
+    public bool ShowMagnifier { get; set; } = true;
+
+    public static string DefaultSaveFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "또또캡처");
+
+    public static string SettingsDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DdoddoCapture");
+
+    private static string SettingsPath => Path.Combine(SettingsDir, "settings.json");
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? new();
+        }
+        catch
+        {
+            // 깨진 설정 파일은 기본값으로 시작한다.
+        }
+        return new AppSettings();
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(SettingsDir);
+        File.WriteAllText(SettingsPath, JsonSerializer.Serialize(this, JsonOptions));
+    }
+
+    public string MakeFileName(DateTime time)
+    {
+        string name;
+        try { name = string.Format(FileNamePattern, time); }
+        catch (FormatException) { name = $"캡처_{time:yyyyMMdd_HHmmss}"; }
+        foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        return name;
+    }
+
+    // ── 윈도우 시작 시 실행 (HKCU Run) ──
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValue = "DdoddoCapture";
+
+    public static bool StartWithWindows
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(RunValue) is string s && s.Contains(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+        }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) key.SetValue(RunValue, $"\"{Application.ExecutablePath}\"");
+            else key.DeleteValue(RunValue, false);
+        }
+    }
+
+    /// <summary>윈도우 11 "Print Screen 키로 캡처 도구 열기" 설정이 켜져 있는지.</summary>
+    public static bool IsSnippingToolOnPrintScreen()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Keyboard");
+        return key?.GetValue("PrintScreenKeyForSnippingEnabled") is int v && v != 0;
+    }
+}
