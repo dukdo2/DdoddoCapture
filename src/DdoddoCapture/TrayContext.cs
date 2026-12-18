@@ -14,6 +14,8 @@ internal sealed class TrayContext : ApplicationContext
     private OverlayForm? _overlay;
     private ToastForm? _toast;
     private SettingsForm? _settingsForm;
+    private AboutForm? _aboutForm;
+    private ReleaseInfo? _availableRelease;
     private bool _busy;
 
     public TrayContext()
@@ -41,6 +43,9 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("저장 폴더 열기", null, (_, _) => OpenSaveFolder());
         menu.Items.Add("설정…", null, (_, _) => ShowSettings());
+        menu.Items.Add("또또캡처 정보...", null, (_, _) => ShowAbout());
+        menu.Items.Add("바뀐 점...", null, (_, _) => Later(() => _ = ShowNotesAsync()));
+        menu.Items.Add("업데이트 확인", null, (_, _) => Later(() => _ = CheckForUpdatesManuallyAsync()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("종료", null, (_, _) => ExitThread());
 
@@ -73,6 +78,11 @@ internal sealed class TrayContext : ApplicationContext
             _tray.ShowBalloonTip(2500, "또또캡처", "실행 중입니다. PrtSc 를 누르면 캡처합니다.", ToolTipIcon.None);
         }
         Log.Write("시작");
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            if (_availableRelease != null) ShowNotes(_availableRelease);
+        };
+        _ = CheckForUpdatesInBackgroundAsync();
     }
 
     private static Icon LoadIcon()
@@ -252,6 +262,70 @@ internal sealed class TrayContext : ApplicationContext
         _settingsForm.Activate();
     }
 
+    private void ShowAbout()
+    {
+        if (_aboutForm != null && !_aboutForm.IsDisposed)
+        {
+            if (_aboutForm.WindowState == FormWindowState.Minimized) _aboutForm.WindowState = FormWindowState.Normal;
+            _aboutForm.Activate();
+            return;
+        }
+        _aboutForm = new AboutForm();
+        _aboutForm.FormClosed += (_, _) =>
+        {
+            _aboutForm?.Dispose();
+            _aboutForm = null;
+        };
+        _aboutForm.Show();
+        _aboutForm.Activate();
+    }
+
+    private async Task CheckForUpdatesInBackgroundAsync()
+    {
+        var release = await UpdateChecker.GetUpdateAsync().ConfigureAwait(false);
+        if (release == null || _invoker.IsDisposed || !_invoker.IsHandleCreated) return;
+        try
+        {
+            _invoker.BeginInvoke(() =>
+            {
+                _availableRelease = release;
+                _tray.ShowBalloonTip(8000, "또또캡처 업데이트", $"새 버전 {release.Version}이 있습니다. 눌러서 다운로드 안내를 확인하세요.", ToolTipIcon.Info);
+            });
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private async Task CheckForUpdatesManuallyAsync()
+    {
+        var latest = await UpdateChecker.GetLatestAsync();
+        if (_tray == null) return;
+        if (latest == null)
+        {
+            MessageBox.Show("업데이트 정보를 가져오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.", "업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else if (UpdateChecker.CompareVersions(latest.Version, UpdateChecker.CurrentVersion) <= 0)
+        {
+            MessageBox.Show($"현재 최신 버전({UpdateChecker.CurrentVersion})을 사용하고 있습니다.", "업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else
+        {
+            var answer = MessageBox.Show($"새 버전 {latest.Version}을(를) 찾았습니다.\n바뀐 점과 다운로드 안내를 볼까요?", "업데이트 확인", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            if (answer == DialogResult.Yes) ShowNotes(latest);
+        }
+    }
+
+    private async Task ShowNotesAsync()
+    {
+        var release = await UpdateChecker.GetLatestAsync();
+        ShowNotes(release);
+    }
+
+    private void ShowNotes(ReleaseInfo? release)
+    {
+        using var notes = new NotesForm(release);
+        notes.ShowDialog();
+    }
+
     private void Fail(Exception ex)
     {
         Log.Write("오류: " + ex);
@@ -265,6 +339,7 @@ internal sealed class TrayContext : ApplicationContext
         _overlay?.Close();
         CloseToast();
         _settingsForm?.Close();
+        _aboutForm?.Close();
         _tray.Visible = false;
         _tray.Dispose();
         _icon.Dispose();
