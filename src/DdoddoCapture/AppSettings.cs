@@ -18,6 +18,22 @@ internal sealed class AppSettings
     public bool ShowPreview { get; set; } = true;
     public bool IncludeCursor { get; set; } = false;
     public bool ShowMagnifier { get; set; } = true;
+    public string ThemeMode { get; set; } = "system";
+    public int DelaySeconds { get; set; }
+
+    public static string NormalizeThemeMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
+    {
+        "light" => "light",
+        "dark" => "dark",
+        _ => "system",
+    };
+
+    public static int NormalizeDelaySeconds(int seconds) => seconds switch
+    {
+        3 => 3,
+        5 => 5,
+        _ => 0,
+    };
 
     public static string DefaultSaveFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "또또캡처");
@@ -38,7 +54,12 @@ internal sealed class AppSettings
         try
         {
             if (File.Exists(SettingsPath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? new();
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? new();
+                settings.ThemeMode = NormalizeThemeMode(settings.ThemeMode);
+                settings.DelaySeconds = NormalizeDelaySeconds(settings.DelaySeconds);
+                return settings;
+            }
         }
         catch
         {

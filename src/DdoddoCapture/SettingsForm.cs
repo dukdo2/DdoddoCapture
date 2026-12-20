@@ -5,6 +5,8 @@ internal sealed class SettingsForm : Form
     private readonly AppSettings _settings;
     private readonly TextBox _folder = new() { Width = 300 };
     private readonly TextBox _pattern = new() { Width = 300 };
+    private readonly ComboBox _theme = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    private readonly ComboBox _delay = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
     private readonly CheckBox _autoSave = new() { Text = "캡처하면 바로 파일로 저장", AutoSize = true };
     private readonly CheckBox _clipboard = new() { Text = "클립보드에 복사", AutoSize = true };
     private readonly CheckBox _preview = new() { Text = "캡처 뒤 미리보기 알림 띄우기", AutoSize = true };
@@ -48,6 +50,10 @@ internal sealed class SettingsForm : Form
             ForeColor = SystemColors.GrayText,
         };
         AddRow(layout, "파일 이름", _pattern, null);
+        _theme.Items.AddRange(new object[] { "시스템 설정 따르기", "밝게", "어둡게" });
+        AddRow(layout, "화면 모드", _theme, null);
+        _delay.Items.AddRange(new object[] { "바로 캡처", "3초 지연", "5초 지연" });
+        AddRow(layout, "캡처 지연", _delay, null);
         layout.Controls.Add(new Label(), 0, layout.RowCount);
         layout.Controls.Add(patternHelp, 1, layout.RowCount);
         layout.SetColumnSpan(patternHelp, 2);
@@ -88,11 +94,14 @@ internal sealed class SettingsForm : Form
 
         _folder.Text = settings.SaveFolder;
         _pattern.Text = settings.FileNamePattern;
+        _theme.SelectedIndex = AppSettings.NormalizeThemeMode(settings.ThemeMode) switch { "light" => 1, "dark" => 2, _ => 0 };
+        _delay.SelectedIndex = AppSettings.NormalizeDelaySeconds(settings.DelaySeconds) switch { 3 => 1, 5 => 2, _ => 0 };
         _autoSave.Checked = settings.AutoSave;
         _clipboard.Checked = settings.CopyToClipboard;
         _preview.Checked = settings.ShowPreview;
         _cursor.Checked = settings.IncludeCursor;
         _magnifier.Checked = settings.ShowMagnifier;
+        ThemeHelper.Apply(this, settings.ThemeMode);
         try { _startup.Checked = AppSettings.StartWithWindows; } catch { _startup.Enabled = false; }
 
         ok.Click += (_, _) => Apply();
@@ -111,11 +120,14 @@ internal sealed class SettingsForm : Form
     {
         _settings.SaveFolder = string.IsNullOrWhiteSpace(_folder.Text) ? AppSettings.DefaultSaveFolder : _folder.Text.Trim();
         _settings.FileNamePattern = string.IsNullOrWhiteSpace(_pattern.Text) ? "캡처_{0:yyyyMMdd_HHmmss}" : _pattern.Text.Trim();
+        _settings.ThemeMode = _theme.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
+        _settings.DelaySeconds = _delay.SelectedIndex switch { 1 => 3, 2 => 5, _ => 0 };
         _settings.AutoSave = _autoSave.Checked;
         _settings.CopyToClipboard = _clipboard.Checked;
         _settings.ShowPreview = _preview.Checked;
         _settings.IncludeCursor = _cursor.Checked;
         _settings.ShowMagnifier = _magnifier.Checked;
+        ThemeHelper.Apply(this, _settings.ThemeMode);
         _settings.Save();
         if (_startup.Enabled)
         {

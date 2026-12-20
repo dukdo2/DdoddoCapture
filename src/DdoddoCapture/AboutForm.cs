@@ -12,9 +12,11 @@ internal sealed class AboutForm : Form
     private readonly Label _toastText;
     private readonly System.Windows.Forms.Timer _toastTimer;
     private readonly Button _checkButton;
+    private readonly string _themeMode;
 
-    internal AboutForm()
+    internal AboutForm(string themeMode = "system")
     {
+        _themeMode = AppSettings.NormalizeThemeMode(themeMode);
         Text = "또또캡처 정보";
         ClientSize = new Size(460, 530);
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -95,6 +97,7 @@ internal sealed class AboutForm : Form
         _toastTimer.Tick += (_, _) => HideToast();
         Resize += (_, _) => PositionToast();
         FormClosed += (_, _) => { _toastTimer.Stop(); _toastTimer.Dispose(); _toast.Dispose(); picture.Image?.Dispose(); };
+        ThemeHelper.Apply(this, _themeMode);
     }
 
     private static string GetVersionDescription()
@@ -147,7 +150,7 @@ internal sealed class AboutForm : Form
 
     private void ShowNotes(ReleaseInfo? release)
     {
-        using var notes = new NotesForm(release);
+        using var notes = new NotesForm(release, _themeMode);
         notes.ShowDialog(this);
     }
 
@@ -159,9 +162,13 @@ internal sealed class AboutForm : Form
 
     private void ShowToast(bool success)
     {
-        _toast.BackColor = ColorTranslator.FromHtml(success ? "#1F2328" : "#9A1B24");
+        bool dark = ThemeHelper.IsDark(_themeMode);
+        _toast.BackColor = success && dark ? ColorTranslator.FromHtml("#E6EDF3")
+            : ColorTranslator.FromHtml(success ? "#1F2328" : "#9A1B24");
         _toastIcon.Text = success ? "✓" : "✕";
+        _toastIcon.ForeColor = success && dark ? Color.FromArgb(30, 90, 55) : ColorTranslator.FromHtml("#54D187");
         _toastText.Text = success ? "링크를 복사했어요" : "복사하지 못했어요";
+        _toastText.ForeColor = success && dark ? Color.FromArgb(32, 36, 40) : Color.White;
         PositionToast();
         _toast.Visible = true;
         _toast.BringToFront();

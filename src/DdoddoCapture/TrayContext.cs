@@ -11,12 +11,15 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Control _invoker = new();
     private readonly KeyboardHook _hook;
     private readonly Icon _icon;
+    private readonly System.Windows.Forms.Timer _delayTimer = new() { Interval = 1000 };
     private OverlayForm? _overlay;
     private ToastForm? _toast;
     private SettingsForm? _settingsForm;
     private AboutForm? _aboutForm;
     private ReleaseInfo? _availableRelease;
     private bool _busy;
+    private int _delayRemaining;
+    private CaptureMode _delayedMode;
 
     public TrayContext()
     {
@@ -36,6 +39,9 @@ internal sealed class TrayContext : ApplicationContext
             item.Click += (_, _) => Later(() => Run(mode));
             menu.Items.Add(item);
         }
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("지연 캡처 (3초)", null, (_, _) => Later(() => ScheduleCapture(_settings.LastMode, 3)));
+        menu.Items.Add("지연 캡처 (5초)", null, (_, _) => Later(() => ScheduleCapture(_settings.LastMode, 5)));
         menu.Opening += (_, _) =>
         {
             foreach (var (mode, item) in modes) item.Checked = mode == _settings.LastMode;
@@ -62,6 +68,19 @@ internal sealed class TrayContext : ApplicationContext
         };
 
         _hook = new KeyboardHook(_invoker);
+        _delayTimer.Tick += (_, _) =>
+        {
+            _delayRemaining--;
+            if (_delayRemaining > 0)
+            {
+                _tray.Text = $"또또캡처 - {_delayRemaining}초 뒤 캡처";
+                return;
+            }
+            _delayTimer.Stop();
+            _busy = false;
+            _tray.Text = "또또캡처 - PrtSc 로 캡처";
+            RunNow(_delayedMode);
+        };
         _hook.PrintScreenPressed += OnPrintScreen;
         if (!_hook.Install())
         {
@@ -119,6 +138,27 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     private void Run(CaptureMode mode)
+    {
+        ScheduleCapture(mode, _settings.DelaySeconds);
+    }
+
+    private void ScheduleCapture(CaptureMode mode, int delaySeconds)
+    {
+        if (_busy) return;
+        delaySeconds = AppSettings.NormalizeDelaySeconds(delaySeconds);
+        if (delaySeconds > 0)
+        {
+            _busy = true;
+            _delayedMode = mode;
+            _delayRemaining = delaySeconds;
+            _tray.Text = $"또또캡처 - {delaySeconds}초 뒤 캡처";
+            _delayTimer.Start();
+            return;
+        }
+        RunNow(mode);
+    }
+
+    private void RunNow(CaptureMode mode)
     {
         if (_busy) return;
         Remember(mode, _settings.LastLasso);
@@ -270,7 +310,7 @@ internal sealed class TrayContext : ApplicationContext
             _aboutForm.Activate();
             return;
         }
-        _aboutForm = new AboutForm();
+        _aboutForm = new AboutForm(_settings.ThemeMode);
         _aboutForm.FormClosed += (_, _) =>
         {
             _aboutForm?.Dispose();
@@ -322,7 +362,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private void ShowNotes(ReleaseInfo? release)
     {
-        using var notes = new NotesForm(release);
+        using var notes = new NotesForm(release, _settings.ThemeMode);
         notes.ShowDialog();
     }
 
@@ -336,6 +376,8 @@ internal sealed class TrayContext : ApplicationContext
     {
         Log.Write("종료");
         _hook.Dispose();
+        _delayTimer.Stop();
+        _delayTimer.Dispose();
         _overlay?.Close();
         CloseToast();
         _settingsForm?.Close();
