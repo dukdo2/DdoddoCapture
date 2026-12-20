@@ -24,4 +24,14 @@ public sealed class AppSettingsTests
     [InlineData(30, 0)]
     public void NormalizeDelaySeconds_OnlyAllowsSupportedDelays(int input, int expected)
         => Assert.Equal(expected, AppSettings.NormalizeDelaySeconds(input));
+
+    [Fact]
+    public void OpenAnnotatorAfterCapture_RoundTripsAndDefaultsToFalse()
+    {
+        var defaults = new AppSettings();
+        Assert.False(defaults.OpenAnnotatorAfterCapture);
+        var json = System.Text.Json.JsonSerializer.Serialize(new AppSettings { OpenAnnotatorAfterCapture = true });
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json);
+        Assert.True(loaded?.OpenAnnotatorAfterCapture);
+    }
 }

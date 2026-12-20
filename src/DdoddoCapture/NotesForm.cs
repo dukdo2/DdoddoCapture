@@ -34,7 +34,7 @@ internal sealed class NotesForm : Form
             WordWrap = true,
             ScrollBars = RichTextBoxScrollBars.Vertical,
             Text = string.IsNullOrWhiteSpace(release?.Notes)
-                ? $"또또캡처 {UpdateChecker.CurrentVersion}\n\n• 시스템 설정에 맞춰 화면을 밝게 또는 어둡게 표시합니다.\n• 캡처 전에 3초 또는 5초 지연을 설정할 수 있습니다."
+                ? $"또또캡처 {UpdateChecker.CurrentVersion}\n\nv0.4.0 변경 사항\n• 화살표, 사각형, 모자이크 주석 편집\n• 편집 결과 복사와 PNG 저장\n• 캡처 후 바로 편집 창 열기 설정\n• 설치 파일 패키징 지원\n\n화면 테마와 캡처 지연을 설정할 수 있습니다."
                 : release.Notes.Trim(),
             Margin = new Padding(20, 0, 20, 0),
         };

@@ -13,6 +13,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _cursor = new() { Text = "마우스 커서도 찍기", AutoSize = true };
     private readonly CheckBox _magnifier = new() { Text = "캡처 화면에 돋보기 보이기", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "윈도우 시작할 때 실행", AutoSize = true };
+    private readonly CheckBox _annotator = new() { Text = "캡처 후 바로 편집 창 열기", AutoSize = true };
 
     public SettingsForm(AppSettings settings)
     {
@@ -59,7 +60,7 @@ internal sealed class SettingsForm : Form
         layout.SetColumnSpan(patternHelp, 2);
         layout.RowCount++;
 
-        foreach (var cb in new[] { _autoSave, _clipboard, _preview, _cursor, _magnifier, _startup })
+        foreach (var cb in new[] { _autoSave, _clipboard, _preview, _cursor, _magnifier, _annotator, _startup })
         {
             cb.Margin = new Padding(3, 6, 3, 0);
             layout.Controls.Add(cb, 1, layout.RowCount);
@@ -101,6 +102,7 @@ internal sealed class SettingsForm : Form
         _preview.Checked = settings.ShowPreview;
         _cursor.Checked = settings.IncludeCursor;
         _magnifier.Checked = settings.ShowMagnifier;
+        _annotator.Checked = settings.OpenAnnotatorAfterCapture;
         ThemeHelper.Apply(this, settings.ThemeMode);
         try { _startup.Checked = AppSettings.StartWithWindows; } catch { _startup.Enabled = false; }
 
@@ -127,6 +129,7 @@ internal sealed class SettingsForm : Form
         _settings.ShowPreview = _preview.Checked;
         _settings.IncludeCursor = _cursor.Checked;
         _settings.ShowMagnifier = _magnifier.Checked;
+        _settings.OpenAnnotatorAfterCapture = _annotator.Checked;
         ThemeHelper.Apply(this, _settings.ThemeMode);
         _settings.Save();
         if (_startup.Enabled)

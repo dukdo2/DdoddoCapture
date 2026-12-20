@@ -17,6 +17,7 @@ internal sealed class TrayContext : ApplicationContext
     private SettingsForm? _settingsForm;
     private AboutForm? _aboutForm;
     private ReleaseInfo? _availableRelease;
+    private Bitmap? _lastCapture;
     private bool _busy;
     private int _delayRemaining;
     private CaptureMode _delayedMode;
@@ -243,14 +244,17 @@ internal sealed class TrayContext : ApplicationContext
                 if (ClipboardHelper.SetImage(result.Image)) notes.Add("클립보드에 복사됨");
                 else notes.Add("클립보드 복사 실패");
             }
+            _lastCapture?.Dispose();
+            _lastCapture = (Bitmap)result.Image.Clone();
             Log.Write($"{result.KindName} 캡처 {result.Image.Width}x{result.Image.Height} {savedPath}");
             if (_settings.ShowPreview)
             {
                 _toast = new ToastForm(result.Image, $"{result.KindName} 캡처  {result.Image.Width} × {result.Image.Height}",
-                    string.Join("\n", notes), savedPath);
+                    string.Join("\n", notes), savedPath, OpenAnnotator);
                 _toast.FormClosed += (s, _) => { if (ReferenceEquals(_toast, s)) _toast = null; ((Form)s!).Dispose(); };
                 _toast.Show();
             }
+            if (_settings.OpenAnnotatorAfterCapture) OpenAnnotator();
         }
         catch (Exception ex)
         {
@@ -260,6 +264,13 @@ internal sealed class TrayContext : ApplicationContext
         {
             result.Image.Dispose();
         }
+    }
+
+    private void OpenAnnotator()
+    {
+        if (_lastCapture == null) return;
+        using var editor = new AnnotationForm(_lastCapture, _settings.ThemeMode);
+        editor.ShowDialog();
     }
 
     private string Save(CaptureResult result)
@@ -382,6 +393,7 @@ internal sealed class TrayContext : ApplicationContext
         CloseToast();
         _settingsForm?.Close();
         _aboutForm?.Close();
+        _lastCapture?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _icon.Dispose();

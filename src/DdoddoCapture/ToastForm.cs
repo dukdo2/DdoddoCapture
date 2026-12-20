@@ -10,13 +10,15 @@ internal sealed class ToastForm : Form
     private readonly string _title;
     private readonly string _detail;
     private readonly string? _filePath;
+    private readonly Action? _edit;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 3500 };
 
-    public ToastForm(Bitmap image, string title, string detail, string? filePath)
+    public ToastForm(Bitmap image, string title, string detail, string? filePath, Action? edit = null)
     {
         _title = title;
         _detail = detail;
         _filePath = filePath;
+        _edit = edit;
 
         AutoScaleMode = AutoScaleMode.None; // 크기는 아래에서 DPI 를 보고 직접 정한다.
         FormBorderStyle = FormBorderStyle.None;
@@ -61,6 +63,7 @@ internal sealed class ToastForm : Form
 
     private void OnClick(object? sender, MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Left && _edit != null) { Close(); _edit(); return; }
         try
         {
             if (_filePath != null && File.Exists(_filePath))

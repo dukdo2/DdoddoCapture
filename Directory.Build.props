@@ -1,7 +1,7 @@
 <Project>
   <!-- 빌드 출력은 프로젝트 폴더 밖(%LOCALAPPDATA%\DdoddoCapture.build)으로 보낸다. -->
   <PropertyGroup>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <DdcBuildRoot>$(LOCALAPPDATA)\DdoddoCapture.build\</DdcBuildRoot>
     <BaseOutputPath>$(DdcBuildRoot)bin\$(MSBuildProjectName)\</BaseOutputPath>
     <BaseIntermediateOutputPath>$(DdcBuildRoot)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>

@@ -20,6 +20,7 @@ internal sealed class AppSettings
     public bool ShowMagnifier { get; set; } = true;
     public string ThemeMode { get; set; } = "system";
     public int DelaySeconds { get; set; }
+    public bool OpenAnnotatorAfterCapture { get; set; }
 
     public static string NormalizeThemeMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
     {
