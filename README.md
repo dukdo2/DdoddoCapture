@@ -18,6 +18,7 @@
 
 - 설치 파일에는 실행에 필요한 .NET 구성 요소가 포함돼 있어요. 따로 설치할 것이 없어요.
 - 무설치판은 압축을 풀고 `DdoddoCapture.exe`를 실행하면 돼요. 제거할 때는 프로그램을 종료하고 폴더를 지우면 돼요.
+- 아직 코드 서명 인증서가 없어서 처음 실행할 때 "Windows의 PC 보호" 창이 뜰 수 있어요. **추가 정보 → 실행**을 눌러 주세요.
 - 광고나 로그인이 없어요. Windows 10/11 64비트에서 사용할 수 있어요.
 
 ## 캡처
@@ -52,7 +53,7 @@
 
 ## English
 
-**DdoddoCapture** is a lightweight screenshot tool for Windows 10/11. Press `PrtSc` to choose a region, window, full screen, or monitor. Captures are copied to the clipboard and kept in a recent history. Edit with arrows, rectangles, a highlighter, numbered badges, text labels, mosaic blur, and crop, in three stroke widths with 100-step undo; the original stays in history. Pin any capture on screen as an always-on-top window, and drag images from the history straight into other apps. The self-contained installer and portable build include the required .NET components. No ads or sign-in.
+**DdoddoCapture** is a lightweight screenshot tool for Windows 10/11. Press `PrtSc` to choose a region, window, full screen, or monitor. Captures are copied to the clipboard and kept in a recent history. Edit with arrows, rectangles, a highlighter, numbered badges, text labels, mosaic blur, and crop, in three stroke widths with 100-step undo; the original stays in history. Pin any capture on screen as an always-on-top window, and drag images from the history straight into other apps. The self-contained installer and portable build include the required .NET components (not code-signed yet, so Windows SmartScreen may ask you to click "More info -> Run" on first launch). No ads or sign-in.
 
 ## 라이선스
 
