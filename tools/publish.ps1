@@ -4,9 +4,9 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $proj = Join-Path $root 'src\DdoddoCapture\DdoddoCapture.csproj'
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
-dotnet publish $proj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o $dist
+dotnet publish $proj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:PublishReadyToRun=true -p:DebugType=none -o $dist
 if ($LASTEXITCODE -ne 0) { throw "publish failed ($LASTEXITCODE)" }
-Write-Host "output: $dist\DdoddoCapture.exe"
+Write-Host "output: $dist\DdoddoCapture.exe (self-contained, win-x64)"
 $ver = ([xml](Get-Content $proj -Raw -Encoding UTF8)).Project.PropertyGroup.Version
 $zip = Join-Path $dist "DdoddoCapture-$ver-win-x64-portable.zip"
 Compress-Archive -Path (Join-Path $dist 'DdoddoCapture.exe'), (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE.txt') -DestinationPath $zip -Force

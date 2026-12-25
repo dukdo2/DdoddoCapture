@@ -1,5 +1,5 @@
 ﻿#define MyAppName "또또캡처"
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Ddoddo"
 #define MyAppExeName "DdoddoCapture.exe"
 
@@ -29,6 +29,8 @@ Name: "startup"; Description: "Windows 시작 시 자동 실행"; GroupDescripti
 
 [Files]
 Source: "..\dist\DdoddoCapture.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\또또캡처"; Filename: "{app}\{#MyAppExeName}"

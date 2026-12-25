@@ -7,7 +7,9 @@ internal enum CaptureKind { Region, Freeform, Window, FullScreen, Monitor }
 
 internal sealed record CaptureResult(Bitmap Image, CaptureKind Kind, DateTime Time)
 {
-    public string KindName => Kind switch
+    public string KindName => NameOf(Kind);
+
+    public static string NameOf(CaptureKind kind) => kind switch
     {
         CaptureKind.Region => "영역",
         CaptureKind.Freeform => "자유형",
@@ -44,17 +46,32 @@ internal sealed class OverlayForm : Form
     private string _hoverLabel = "";
     private Rectangle _lastDirty;
     private Rectangle _hintRect;
+    private string? _commandHover;
+    private string? _commandPressed;
     private bool _finished;
+    private readonly HotkeyConfig _hotkeys;
+    private readonly int _historyCount;
+    private readonly int _historyMax;
 
     /// <summary>캡처가 끝나면 결과, 취소하면 null.</summary>
     public event Action<CaptureResult?>? Completed;
+
+    /// <summary>팝업의 보관함 버튼을 눌렀다. 캡처 화면은 이미 취소 처리된 뒤다.</summary>
+    public event Action? HistoryRequested;
+
+    /// <summary>팝업의 옵션 버튼을 눌렀다. 캡처 화면은 이미 취소 처리된 뒤다.</summary>
+    public event Action? SettingsRequested;
 
     /// <summary>화면에서 마지막으로 고른 방식(자유 또는 창).</summary>
     public CaptureMode Mode => _mode;
     public bool Lasso => _lasso;
 
-    public OverlayForm(ScreenSnapshot snap, CaptureMode mode, bool lasso, bool showMagnifier)
+    public OverlayForm(ScreenSnapshot snap, CaptureMode mode, bool lasso, bool showMagnifier,
+        HotkeyConfig hotkeys, int historyCount, int historyMax)
     {
+        _hotkeys = hotkeys;
+        _historyCount = historyCount;
+        _historyMax = historyMax;
         _snap = snap;
         _mode = mode;
         _lasso = lasso;
@@ -82,7 +99,7 @@ internal sealed class OverlayForm : Form
 
         var cursorScreen = Screen.FromPoint(Cursor.Position);
         _scale = Math.Max(1f, GetScale(cursorScreen));
-        _font = new Font("맑은 고딕", 13f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        _font = new Font("맑은 고딕", 15f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
         _smallFont = new Font("맑은 고딕", 12f * _scale, GraphicsUnit.Pixel);
         _mouse = ToClient(Cursor.Position);
         _hintRect = ComputeHintRect(cursorScreen.Bounds);
@@ -127,6 +144,8 @@ internal sealed class OverlayForm : Form
         Native.SetWindowPos(Handle, Native.HWND_TOPMOST, vb.Left, vb.Top, vb.Width, vb.Height, Native.SWP_SHOWWINDOW);
         Activate();
         Native.SetForegroundWindow(Handle);
+        _commandHover = CommandAt(_mouse);
+        Cursor = _commandHover == null ? Cursors.Cross : Cursors.Hand;
         UpdateHover();
         InvalidateDecorations();
     }
@@ -139,45 +158,43 @@ internal sealed class OverlayForm : Form
     public bool HandleKey(Keys key)
     {
         if (_finished) return false;
-        switch (key)
+        switch (_hotkeys.Resolve(key))
         {
-            case Keys.Escape:
+            case OverlayAction.Cancel:
                 Finish(null);
                 return true;
-            case Keys.Space:
-            case Keys.Enter:
-            case Keys.F:
-            case Keys.D3:
-            case Keys.NumPad3:
-                Finish(Make(ClientArea, CaptureKind.FullScreen));
-                return true;
-            case Keys.D1:
-            case Keys.NumPad1:
+            case OverlayAction.Free:
                 SwitchMode(CaptureMode.Free);
                 return true;
-            case Keys.D2:
-            case Keys.NumPad2:
+            case OverlayAction.Window:
                 SwitchMode(CaptureMode.Window);
                 return true;
-            case Keys.M:
+            case OverlayAction.Full:
+                Finish(Make(ClientArea, CaptureKind.FullScreen));
+                return true;
+            case OverlayAction.Monitor:
                 Finish(Make(MonitorAt(_mouse), CaptureKind.Monitor));
                 return true;
-            case Keys.W:
-                if (_hover is { } h) Finish(Make(h, IsMonitorRect(h) ? CaptureKind.Monitor : CaptureKind.Window));
+            case OverlayAction.ToggleShape:
+                SetShape(!_lasso);
                 return true;
-            case Keys.Tab:
-                if (!_dragging && _mode == CaptureMode.Free)
-                {
-                    _lasso = !_lasso;
-                    Invalidate(_hintRect);
-                }
-                return true;
+        }
+        switch (key)
+        {
             case Keys.Left: NudgeCursor(-1, 0); return true;
             case Keys.Right: NudgeCursor(1, 0); return true;
             case Keys.Up: NudgeCursor(0, -1); return true;
             case Keys.Down: NudgeCursor(0, 1); return true;
         }
         return false;
+    }
+
+    /// <summary>자유 영역에서 사각형(false)과 자유형(true)을 바꾼다. 드래그 중이거나 창 선택 중에는 무시한다.</summary>
+    private void SetShape(bool lasso)
+    {
+        if (_dragging || _mode != CaptureMode.Free || _lasso == lasso) return;
+        _lasso = lasso;
+        Invalidate(_hintRect);
     }
 
     private void SwitchMode(CaptureMode mode)
@@ -220,6 +237,13 @@ internal sealed class OverlayForm : Form
             return;
         }
         if (e.Button != MouseButtons.Left) return;
+        var command = CommandAt(e.Location);
+        if (command != null)
+        {
+            _commandPressed = command;
+            Invalidate(_hintRect);
+            return;
+        }
         _pressed = true;
         if (_mode == CaptureMode.Window) return;
         _dragging = true;
@@ -237,6 +261,13 @@ internal sealed class OverlayForm : Form
         base.OnMouseMove(e);
         if (_finished) return;
         _mouse = e.Location;
+        var command = CommandAt(e.Location);
+        if (_commandHover != command)
+        {
+            _commandHover = command;
+            Cursor = command == null ? Cursors.Cross : Cursors.Hand;
+            Invalidate(_hintRect);
+        }
         if (_dragging)
         {
             if (_lasso)
@@ -255,6 +286,13 @@ internal sealed class OverlayForm : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (!_finished && e.Button == MouseButtons.Left && _commandPressed is { } command)
+        {
+            _commandPressed = null;
+            Invalidate(_hintRect);
+            if (CommandAt(e.Location) == command) ActivateCommand(command);
+            return;
+        }
         if (_finished || e.Button != MouseButtons.Left || !_pressed) return;
         _pressed = false;
         if (_mode == CaptureMode.Window)
@@ -300,6 +338,11 @@ internal sealed class OverlayForm : Form
 
     private void UpdateHover()
     {
+        if (CommandAt(_mouse) != null)
+        {
+            _hover = null;
+            return;
+        }
         if (_mode != CaptureMode.Window)
         {
             _hover = null;
@@ -498,8 +541,8 @@ internal sealed class OverlayForm : Form
         }
 
         g.CompositingMode = CompositingMode.SourceOver;
-        if (!_dragging && clip.IntersectsWith(_hintRect)) DrawHint(g);
         if (_showMagnifier) DrawMagnifier(g);
+        if (!_dragging && clip.IntersectsWith(_hintRect)) DrawHint(g);
     }
 
     private void DrawFrame(Graphics g, Rectangle r)
@@ -511,41 +554,206 @@ internal sealed class OverlayForm : Form
 
     private void DrawLabel(Graphics g, Rectangle anchor, string text)
     {
+        // 크기 배지: 거의 불투명한 어두운 바탕에 굵은 흰 글자와 시안 테두리로 어떤 화면 위에서도 또렷하게 보인다.
         var lr = LabelRect(anchor, text);
-        using var bg = new SolidBrush(Color.FromArgb(220, 20, 24, 28));
+        using var bg = new SolidBrush(Color.FromArgb(245, 14, 18, 22));
         g.FillRectangle(bg, lr);
+        using (var border = new Pen(Accent, Math.Max(1f, _scale))) g.DrawRectangle(border, lr.X, lr.Y, lr.Width - 1, lr.Height - 1);
         TextRenderer.DrawText(g, text, _font, lr, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 
     private Rectangle ComputeHintRect(Rectangle monitorScreen)
     {
         var mon = ToClient(monitorScreen);
-        var text = HintText();
-        var size = TextRenderer.MeasureText(text, _smallFont);
-        int padX = (int)(14 * _scale), padY = (int)(8 * _scale);
-        // 자유형/사각형 글자 길이가 달라도 같은 크기를 쓰도록 넉넉히 잡는다.
-        int w = size.Width + padX * 2 + (int)(40 * _scale);
-        int h = size.Height + padY * 2;
-        return new Rectangle(mon.X + (mon.Width - w) / 2, mon.Y + (int)(16 * _scale), w, h);
+        int w = Math.Min((int)(600 * _scale), Math.Max(1, mon.Width - (int)(24 * _scale)));
+        int h = (int)(136 * _scale);
+        return new Rectangle(mon.X + (mon.Width - w) / 2, mon.Y + (int)(18 * _scale), w, h);
     }
 
-    private string HintText()
+    private Dictionary<string, Rectangle> CommandRects()
     {
-        var how = _mode == CaptureMode.Window
-            ? "창 캡처: 창을 클릭"
-            : $"자유 캡처: {(_lasso ? "모양을 그리기" : "영역을 드래그")}  ·  Tab: {(_lasso ? "사각형" : "자유형")}";
-        return $"{how}  ·  1: 자유  2: 창  3: 전체  ·  M: 모니터  ·  Esc: 취소";
+        int gap = (int)(8 * _scale), side = (int)(14 * _scale);
+        int rowY = _hintRect.Y + (int)(31 * _scale), rowH = (int)(61 * _scale);
+        int cellW = (_hintRect.Width - side * 2 - gap * 3) / 4;
+        var result = new Dictionary<string, Rectangle>();
+        string[] ids = ["free", "window", "full", "monitor"];
+        for (int i = 0; i < ids.Length; i++)
+            result[ids[i]] = new Rectangle(_hintRect.X + side + i * (cellW + gap), rowY, cellW, rowH);
+
+        // 머리줄 오른쪽: 보관함, 옵션 버튼
+        int headY = _hintRect.Y + (int)(6 * _scale), headH = (int)(22 * _scale);
+        int optionsW = (int)(66 * _scale), historyW = (int)(112 * _scale);
+        var options = new Rectangle(_hintRect.Right - side - optionsW, headY, optionsW, headH);
+        result["options"] = options;
+        result["history"] = new Rectangle(options.X - gap / 2 - historyW, headY, historyW, headH);
+
+        // 아랫줄: [Tab] [사각형 | 자유형] ... [Esc] 취소
+        int footerY = _hintRect.Y + (int)(101 * _scale), footerH = (int)(26 * _scale);
+        int tabLabelW = (int)(40 * _scale), segW = (int)(78 * _scale);
+        int x = _hintRect.X + side;
+        result["tab"] = new Rectangle(x, footerY, tabLabelW, footerH);
+        result["shapeRect"] = new Rectangle(x + tabLabelW, footerY, segW, footerH);
+        result["shapeLasso"] = new Rectangle(x + tabLabelW + segW, footerY, segW, footerH);
+        int escW = (int)(80 * _scale);
+        result["escape"] = new Rectangle(_hintRect.Right - side - escW, footerY, escW, footerH);
+        return result;
     }
+
+    private string? CommandAt(Point point) => CommandRects().FirstOrDefault(x => x.Value.Contains(point)).Key;
+
+    private void ActivateCommand(string command)
+    {
+        switch (command)
+        {
+            case "free": SwitchMode(CaptureMode.Free); break;
+            case "window": SwitchMode(CaptureMode.Window); break;
+            case "full": Finish(Make(ClientArea, CaptureKind.FullScreen)); break;
+            case "monitor": Finish(Make(MonitorAt(_mouse), CaptureKind.Monitor)); break;
+            case "tab": SetShape(!_lasso); break;
+            case "shapeRect": SetShape(false); break;
+            case "shapeLasso": SetShape(true); break;
+            case "escape": Finish(null); break;
+            case "history":
+                Finish(null);
+                HistoryRequested?.Invoke();
+                break;
+            case "options":
+                Finish(null);
+                SettingsRequested?.Invoke();
+                break;
+        }
+    }
+
+    private static string KeyLabel(Keys keys) => HotkeyConfig.Format(keys);
 
     private void DrawHint(Graphics g)
     {
-        using var bg = new SolidBrush(Color.FromArgb(230, 20, 24, 28));
-        using var path = RoundRect(_hintRect, (int)(8 * _scale));
+        var state = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        var shadow = _hintRect; shadow.Offset(0, (int)(3 * _scale));
+        using (var shadowBrush = new SolidBrush(Color.FromArgb(120, 0, 0, 0)))
+        using (var shadowPath = RoundRect(shadow, (int)(14 * _scale))) g.FillPath(shadowBrush, shadowPath);
+        using var bg = new SolidBrush(Color.FromArgb(242, 20, 25, 32));
+        using var path = RoundRect(_hintRect, (int)(14 * _scale));
         g.FillPath(bg, path);
+        using (var border = new Pen(Color.FromArgb(150, Accent), Math.Max(1f, _scale))) g.DrawPath(border, path);
         g.SmoothingMode = SmoothingMode.None;
-        TextRenderer.DrawText(g, HintText(), _smallFont, _hintRect, Color.White,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        var titleFont = new Font("맑은 고딕", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        var hintFont = new Font("맑은 고딕", 11.5f * _scale, GraphicsUnit.Pixel);
+        var cardFont = new Font("맑은 고딕", 12.5f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        var keyFont = new Font("맑은 고딕", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+        try
+        {
+            var rects = CommandRects();
+            var header = new Rectangle(_hintRect.X + (int)(14 * _scale), _hintRect.Y + (int)(7 * _scale), _hintRect.Width - (int)(28 * _scale), (int)(21 * _scale));
+            using var dot = new SolidBrush(Accent);
+            g.FillEllipse(dot, header.X, header.Y + (int)(6 * _scale), (int)(7 * _scale), (int)(7 * _scale));
+            var titleW = Math.Max(1, rects["history"].X - header.X - (int)(16 * _scale));
+            TextRenderer.DrawText(g, "또또캡처 · 캡처 방식 선택", titleFont, new Rectangle(header.X + (int)(12 * _scale), header.Y, titleW, header.Height), Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            DrawHeaderButton(g, rects["history"], $"보관함 ({_historyCount}/{_historyMax})", "history", hintFont);
+            DrawHeaderButton(g, rects["options"], "⚙ 옵션", "options", hintFont);
+
+            string[] ids = ["free", "window", "full", "monitor"];
+            string[] keys =
+            [
+                KeyLabel(_hotkeys.Free), KeyLabel(_hotkeys.Window), KeyLabel(_hotkeys.Full), KeyLabel(_hotkeys.Monitor),
+            ];
+            string[] titles = ["자유 영역", "창 선택", "전체 화면", "현재 모니터"];
+            string[] subtitles = [_lasso ? "모양을 그려 캡처" : "드래그해서 캡처", "창을 눌러 캡처", "누르면 바로 캡처", "커서 있는 화면"];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                var r = rects[ids[i]];
+                bool selected = (i == 0 && _mode == CaptureMode.Free) || (i == 1 && _mode == CaptureMode.Window);
+                bool hot = _commandHover == ids[i] || _commandPressed == ids[i];
+                var fill = selected || hot ? Color.FromArgb(255, 27, 58, 75) : Color.FromArgb(255, 35, 41, 50);
+                using (var b = new SolidBrush(fill)) using (var p = RoundRect(r, (int)(9 * _scale))) g.FillPath(b, p);
+                int keyW = Math.Max((int)(30 * _scale), TextRenderer.MeasureText(g, keys[i], keyFont, Size.Empty, TextFormatFlags.NoPadding).Width + (int)(14 * _scale));
+                var key = new Rectangle(r.X + (int)(7 * _scale), r.Y + (int)(7 * _scale), keyW, (int)(29 * _scale));
+                using (var kb = new SolidBrush(selected || hot ? Color.FromArgb(0, 112, 163) : Color.FromArgb(58, 66, 77)))
+                using (var kp = RoundRect(new Rectangle(key.X, key.Y + (int)(2 * _scale), key.Width, key.Height), (int)(5 * _scale))) g.FillPath(kb, kp);
+                using (var face = new SolidBrush(selected || hot ? Accent : Color.FromArgb(96, 107, 120)))
+                using (var fp = RoundRect(key, (int)(5 * _scale))) g.FillPath(face, fp);
+                TextRenderer.DrawText(g, keys[i], keyFont, key, Color.White, center);
+                TextRenderer.DrawText(g, titles[i], cardFont, new Rectangle(key.Right + (int)(5 * _scale), r.Y + (int)(6 * _scale), Math.Max(1, r.Right - key.Right - (int)(8 * _scale)), (int)(22 * _scale)), Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, subtitles[i], hintFont, new Rectangle(r.X + (int)(8 * _scale), r.Y + (int)(39 * _scale), r.Width - (int)(16 * _scale), (int)(17 * _scale)), Color.FromArgb(181, 194, 205), center);
+                if (selected || hot)
+                    using (var outline = new Pen(Color.FromArgb(220, Accent), Math.Max(1f, _scale))) using (var op = RoundRect(r, (int)(9 * _scale))) g.DrawPath(outline, op);
+            }
+
+            // [Tab]  [ ▭ 사각형 | ✎ 자유형 ] 세그먼트 토글: 지금 쓰는 모양이 시안색으로 채워진다.
+            bool shapeEnabled = _mode == CaptureMode.Free;
+            var tab = rects["tab"];
+            TextRenderer.DrawText(g, $"[{KeyLabel(_hotkeys.ToggleShape)}]", hintFont, tab, shapeEnabled && _commandHover == "tab" ? Color.White : Color.FromArgb(201, 215, 225), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            DrawSegment(g, rects["shapeRect"], "▭ 사각형", !_lasso, shapeEnabled, "shapeRect", true, hintFont);
+            DrawSegment(g, rects["shapeLasso"], "✎ 자유형", _lasso, shapeEnabled, "shapeLasso", false, hintFont);
+
+            var shapeRight = rects["shapeLasso"].Right;
+            var esc = rects["escape"];
+            var quick = new Rectangle(shapeRight + (int)(8 * _scale), esc.Y, esc.X - shapeRight - (int)(16 * _scale), esc.Height);
+            var quickText = _hotkeys.Trigger == Keys.PrintScreen ? "Ctrl+PrtSc 전체  ·  Alt+PrtSc 창" : $"{KeyLabel(_hotkeys.Trigger)} 로 이 창 열기";
+            TextRenderer.DrawText(g, quickText, hintFont, quick, Color.FromArgb(155, 176, 190), center);
+            TextRenderer.DrawText(g, $"[{KeyLabel(_hotkeys.Cancel)}] 취소", hintFont, esc, _commandHover == "escape" ? Color.White : Color.FromArgb(201, 215, 225), TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+        finally
+        {
+            titleFont.Dispose(); hintFont.Dispose(); cardFont.Dispose(); keyFont.Dispose();
+            g.Restore(state);
+        }
+    }
+
+    private void DrawHeaderButton(Graphics g, Rectangle r, string text, string id, Font font)
+    {
+        bool hot = _commandHover == id || _commandPressed == id;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(hot ? Color.FromArgb(255, 27, 58, 75) : Color.FromArgb(255, 35, 41, 50)))
+        using (var p = RoundRect(r, (int)(8 * _scale))) g.FillPath(b, p);
+        if (hot)
+            using (var outline = new Pen(Color.FromArgb(220, Accent), Math.Max(1f, _scale)))
+            using (var op = RoundRect(r, (int)(8 * _scale))) g.DrawPath(outline, op);
+        g.SmoothingMode = SmoothingMode.None;
+        TextRenderer.DrawText(g, text, font, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+    }
+
+    private void DrawSegment(Graphics g, Rectangle r, string text, bool on, bool enabled, string id, bool left, Font font)
+    {
+        int rad = (int)(7 * _scale);
+        bool hot = enabled && (_commandHover == id || _commandPressed == id);
+        Color fill = on
+            ? (enabled ? Accent : Color.FromArgb(255, 62, 86, 99))
+            : (hot ? Color.FromArgb(255, 48, 58, 70) : Color.FromArgb(255, 35, 41, 50));
+        Color fore = on ? Color.White : (enabled ? Color.FromArgb(201, 215, 225) : Color.FromArgb(120, 132, 144));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = SegmentPath(r, rad, left))
+        {
+            using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+            using (var pen = new Pen(on && enabled ? Accent : Color.FromArgb(255, 70, 80, 92), Math.Max(1f, _scale))) g.DrawPath(pen, path);
+        }
+        g.SmoothingMode = SmoothingMode.None;
+        TextRenderer.DrawText(g, text, font, r, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+
+    /// <summary>한쪽 끝만 둥근 세그먼트 모양.</summary>
+    private static GraphicsPath SegmentPath(Rectangle r, int radius, bool roundLeft)
+    {
+        int d = radius * 2;
+        var p = new GraphicsPath();
+        if (roundLeft)
+        {
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddLine(r.X + radius, r.Y, r.Right, r.Y);
+            p.AddLine(r.Right, r.Y, r.Right, r.Bottom);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        }
+        else
+        {
+            p.AddLine(r.X, r.Y, r.Right - radius, r.Y);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddLine(r.Right - radius, r.Bottom, r.X, r.Bottom);
+        }
+        p.CloseFigure();
+        return p;
     }
 
     private void DrawMagnifier(Graphics g)

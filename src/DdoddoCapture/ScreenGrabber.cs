@@ -81,14 +81,16 @@ internal static class ScreenGrabber
                 if (!Native.IsWindowVisible(hWnd) || Native.IsIconic(hWnd) || Native.IsCloaked(hWnd))
                     return true;
                 Native.GetWindowThreadProcessId(hWnd, out uint pid);
-                if (pid == myPid) return true;
                 int ex = Native.GetWindowLong(hWnd, Native.GWL_EXSTYLE);
+                var title = Native.GetWindowText(hWnd);
+                if (pid == myPid && ShouldSkipOwnWindow(ex, title, isOverlayOrToast: false)) return true;
+                if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
                 if ((ex & Native.WS_EX_TRANSPARENT) != 0) return true; // 클릭이 통과하는 덧씌운 창
                 var cls = Native.GetClassName(hWnd);
                 if (SkipClasses.Contains(cls)) return true;
                 var r = Native.GetVisibleBounds(hWnd);
                 if (r.Width < 8 || r.Height < 8) return true;
-                list.Add(new WindowInfo(hWnd, r, Native.GetWindowText(hWnd), cls));
+                list.Add(new WindowInfo(hWnd, r, title, cls));
             }
             catch (Exception e)
             {
@@ -98,6 +100,9 @@ internal static class ScreenGrabber
         }, IntPtr.Zero);
         return list;
     }
+
+    internal static bool ShouldSkipOwnWindow(int exStyle, string title, bool isOverlayOrToast)
+        => isOverlayOrToast || (exStyle & Native.WS_EX_TOOLWINDOW) != 0 || string.IsNullOrWhiteSpace(title);
 
     private static void DrawCursor(Bitmap target, Point virtualOrigin)
     {

@@ -1,39 +1,59 @@
-# 또또캡처 (DdoddoCapture)
+<p align="center">
+  <img src="src/DdoddoCapture/app.ico" width="88" alt="또또캡처 아이콘" />
+</p>
 
-PrtSc 키 하나로 영역·자유형·창·전체 캡처를 하는 가벼운 윈도우 캡처 프로그램.
+<h1 align="center">또또캡처 (DdoddoCapture)</h1>
+
+<p align="center">PrtSc 키 하나로 화면을 캡처하고, 바로 복사해 편집할 수 있어요.</p>
+
+<p align="center"><a href="https://github.com/dukdo2/DdoddoCapture/releases/latest">다운로드</a> · Windows 10/11 (64비트)</p>
+
+<p align="center">
+  <img src="docs/screenshot.png" width="900" alt="또또캡처 어두운 화면의 캡처 보관함" />
+</p>
+
+<p align="center"><a href="#english">English</a></p>
 
 ## 설치
-- 압축을 풀고 `DdoddoCapture.exe` 를 실행한다. 설치 과정은 없다.
-- Windows 10/11 (64비트)과 [.NET 10 데스크톱 런타임](https://dotnet.microsoft.com/download/dotnet/10.0)이 필요하다.
-- 지울 때: 설정에서 "윈도우 시작 시 실행"을 끄고, 트레이에서 종료한 뒤 exe 를 지운다.
 
-## 쓰는 법
-- 실행하면 트레이에 아이콘만 뜬다.
-- **PrtSc** → 가장 최근에 쓴 방식(자유, 창, 전체 화면)으로 바로 캡처한다. 처음에는 자유 캡처.
-  - **자유 캡처** (Shift+PrtSc): 화면이 멈추면 드래그한 영역. `Tab` 을 누르면 자유형(올가미), 바깥은 투명
-  - **창 캡처** (Alt+PrtSc): 창 위에 마우스를 올리고 클릭 (바탕 화면이면 모니터)
-  - **전체 화면 캡처** (Ctrl+PrtSc): 누르는 즉시 모든 모니터
-- 캡처 화면에서 `1` 자유, `2` 창, `3` 전체로 바꿀 수 있다. `M` 은 마우스가 있는 모니터, 방향키는 커서 1픽셀 이동, `Esc` / 오른쪽 클릭은 취소
-- 트레이 메뉴에서도 방식을 고를 수 있고, 체크 표시가 다음 PrtSc 의 방식이다
-- 캡처하면 클립보드 복사 + `사진\또또캡처\캡처_날짜_시각.png` 저장 + 오른쪽 아래 미리보기
-  (미리보기 클릭: 파일 열기, 오른쪽 클릭: 폴더에서 보기)
-- 트레이 오른쪽 클릭 → 설정: 저장 폴더, 파일 이름, 자동 저장, 클립보드, 미리보기, 커서 포함, 돋보기, 윈도우 시작 시 실행
+- 설치 파일에는 실행에 필요한 .NET 구성 요소가 포함돼 있어요. 따로 설치할 것이 없어요.
+- 무설치판은 압축을 풀고 `DdoddoCapture.exe`를 실행하면 돼요. 제거할 때는 프로그램을 종료하고 폴더를 지우면 돼요.
+- 광고나 로그인이 없어요. Windows 10/11 64비트에서 사용할 수 있어요.
 
-## 빌드
-- .NET 10 SDK 필요. 빌드 출력은 `%LOCALAPPDATA%\DdoddoCapture.build\` (프로젝트 폴더 밖).
-- 개발 빌드: `dotnet build src\DdoddoCapture\DdoddoCapture.csproj`
-- 배포본(단일 exe, .NET 10 데스크톱 런타임 필요): `tools\publish.ps1` → `dist\DdoddoCapture.exe`
-- 아이콘 다시 만들기: `tools\make-icon.ps1`
-- 시험: `DdoddoCapture.exe --selftest <png경로>` 는 화면 전체를 한 장 찍고 끝난다.
+## 캡처
 
-## 파일
-- 설정 `%APPDATA%\DdoddoCapture\settings.json`, 로그 `%APPDATA%\DdoddoCapture\log.txt`
+- `PrtSc`를 누르면 캡처 방식 선택이 열려요. `1` 자유 영역, `2` 창 선택, `3` 전체 화면, `4` 현재 모니터를 골라요.
+- 자유 영역에서는 `Tab`으로 사각형과 자유형을 바꿔요. `Esc`로 취소해요. 키 설정에서 호출 키와 캡처 화면의 단축키를 바꿀 수 있어요.
+- `Ctrl+PrtSc`는 전체 화면, `Alt+PrtSc`는 창, `Shift+PrtSc`는 자유 영역을 바로 캡처해요.
+- 캡처한 이미지는 클립보드에 복사돼서 다른 앱에서 `Ctrl+V`로 붙여넣을 수 있어요. 저장 폴더와 파일 이름을 정하고 자동 저장을 켤 수도 있어요.
+
+## 보관함과 편집
+
+- 최근 캡처를 1-100장까지 보관해요. 기본값은 20장이며, 마우스 휠이나 위·아래 키로 살펴볼 수 있어요.
+- `Shift` 또는 `Ctrl`을 눌러 여러 장을 고른 뒤 한 번에 복사하거나 저장해요. 메신저에 붙여넣으면 선택한 이미지가 함께 전달돼요.
+- 보관함에서 `Enter`나 더블클릭으로 바로 편집하고, `P`로 화면에 고정해요. 이미지를 탐색기나 메신저로 끌어다 놓을 수도 있어요. 해상도와 대략의 용량도 함께 보여요.
+- 편집 창에는 화살표 `1`, 사각형 `2`, 형광펜 `3`, 모자이크 `4`, 번호 `5`, 글자 `6`, 자르기 `7` 도구가 있어요. 8가지 색과 세 단계의 선 굵기(얇게·보통·굵게)를 고를 수 있고, `Ctrl+휠`로 확대하거나 축소해요.
+- 번호 도구는 클릭할 때마다 `1, 2, 3...` 순서로 배지를 놓고, 글자 도구는 입력한 문구를 색 바탕 라벨로 넣어요. 모자이크는 4K 화면도 바로 처리해요.
+- 자르기를 한 뒤에도 `Ctrl+Z`로 되돌리거나 `R`로 초기화하면 원본으로 돌아가요. 되돌리기는 100단계까지 돼요. 편집한 이미지는 새 항목으로 저장돼 원본이 남아요.
+- `화면에 고정`을 누르면 캡처를 항상 위 창으로 띄워 두고 참고할 수 있어요. 끌어서 옮기고, 휠로 크기를, `Ctrl+휠`로 투명도를 바꾸고, `Esc`나 더블클릭으로 닫아요. 캡처 알림과 편집 창에서도 바로 고정할 수 있어요.
+
+## 설정과 안내
+
+- 밝은 화면, 어두운 화면, Windows 설정에 맞춘 화면을 고를 수 있어요.
+- 프로그램에서 업데이트를 확인할 수 있고, `정보`와 `바뀐 점`에서 버전 안내를 볼 수 있어요. 후원 안내도 포함돼 있어요.
+- 보관함은 프로그램을 종료하면 비워져요. 오래 보관할 이미지는 저장해 주세요.
+
+## 개발
+
+- .NET 10 SDK가 필요해요. 빌드 결과는 `%LOCALAPPDATA%\DdoddoCapture.build\`에 생성돼요.
+- 빌드: `dotnet build src\DdoddoCapture\DdoddoCapture.csproj`
+- 시험: `dotnet test tests\DdoddoCapture.Tests\DdoddoCapture.Tests.csproj`
+- 문서 화면 만들기: `DdoddoCapture.exe --capture-screenshot docs\screenshot.png`
+
+## English
+
+**DdoddoCapture** is a lightweight screenshot tool for Windows 10/11. Press `PrtSc` to choose a region, window, full screen, or monitor. Captures are copied to the clipboard and kept in a recent history. Edit with arrows, rectangles, a highlighter, numbered badges, text labels, mosaic blur, and crop, in three stroke widths with 100-step undo; the original stays in history. Pin any capture on screen as an always-on-top window, and drag images from the history straight into other apps. The self-contained installer and portable build include the required .NET components. No ads or sign-in.
 
 ## 라이선스
-MIT. `LICENSE.txt` 참고.
 
-## v0.4.0
-- 캡처 화면에 화살표, 사각형 테두리, 모자이크 주석을 추가하고 Ctrl+Z로 취소할 수 있습니다.
-- 주석이 포함된 이미지를 복사하거나 PNG로 저장할 수 있습니다.
-- 설정에서 캡처 후 편집 창을 바로 열 수 있으며, 토스트를 눌러 편집할 수도 있습니다.
-- `tools\publish.ps1 -Installer`로 Inno Setup 설치 파일을 만들 수 있습니다.
+MIT License. See [LICENSE.txt](LICENSE.txt).

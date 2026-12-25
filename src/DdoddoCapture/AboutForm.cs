@@ -18,13 +18,15 @@ internal sealed class AboutForm : Form
     {
         _themeMode = AppSettings.NormalizeThemeMode(themeMode);
         Text = "또또캡처 정보";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96f, 96f);
         ClientSize = new Size(460, 530);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
-        Font = new Font("맑은 고딕", 9F);
+        Font = new Font("맑은 고딕", 10f);
         BackColor = Color.White;
 
         var header = new Panel { Dock = DockStyle.Top, Height = 112, Padding = new Padding(24, 20, 24, 14), BackColor = Color.White };

@@ -3,7 +3,7 @@ using Microsoft.Win32;
 
 namespace DdoddoCapture;
 
-internal enum CaptureMode { Free, Window, Full }
+public enum CaptureMode { Free, Window, Full }
 
 internal sealed class AppSettings
 {
@@ -21,6 +21,11 @@ internal sealed class AppSettings
     public string ThemeMode { get; set; } = "system";
     public int DelaySeconds { get; set; }
     public bool OpenAnnotatorAfterCapture { get; set; }
+    /// <summary>보관함에 둘 최근 캡처 개수(1-100).</summary>
+    public int MaxHistoryCount { get; set; } = CaptureHistoryStore.DefaultCount;
+    public HotkeyConfig Hotkeys { get; set; } = new();
+
+    public static int NormalizeMaxHistoryCount(int count) => CaptureHistoryStore.Normalize(count);
 
     public static string NormalizeThemeMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
     {
@@ -59,6 +64,9 @@ internal sealed class AppSettings
                 var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? new();
                 settings.ThemeMode = NormalizeThemeMode(settings.ThemeMode);
                 settings.DelaySeconds = NormalizeDelaySeconds(settings.DelaySeconds);
+                settings.MaxHistoryCount = NormalizeMaxHistoryCount(settings.MaxHistoryCount);
+                settings.Hotkeys ??= new HotkeyConfig();
+                settings.Hotkeys.Normalize();
                 return settings;
             }
         }

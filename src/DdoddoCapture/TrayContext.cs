@@ -16,8 +16,10 @@ internal sealed class TrayContext : ApplicationContext
     private ToastForm? _toast;
     private SettingsForm? _settingsForm;
     private AboutForm? _aboutForm;
+    private HistoryForm? _historyForm;
+    private readonly List<PinForm> _pins = [];
+    private readonly CaptureHistoryStore _history;
     private ReleaseInfo? _availableRelease;
-    private Bitmap? _lastCapture;
     private bool _busy;
     private int _delayRemaining;
     private CaptureMode _delayedMode;
@@ -26,15 +28,18 @@ internal sealed class TrayContext : ApplicationContext
     {
         _invoker.CreateControl();
         _ = _invoker.Handle;
+        _history = new CaptureHistoryStore(_settings.MaxHistoryCount);
 
         _icon = LoadIcon();
         var menu = new ContextMenuStrip();
         var modes = new[]
         {
-            (Mode: CaptureMode.Free, Item: new ToolStripMenuItem("자유 캡처 (Shift+PrtSc)")),
-            (Mode: CaptureMode.Window, Item: new ToolStripMenuItem("창 캡처 (Alt+PrtSc)")),
-            (Mode: CaptureMode.Full, Item: new ToolStripMenuItem("전체 화면 캡처 (Ctrl+PrtSc)")),
+            (Mode: CaptureMode.Free, Item: new ToolStripMenuItem("자유 캡처")),
+            (Mode: CaptureMode.Window, Item: new ToolStripMenuItem("창 캡처")),
+            (Mode: CaptureMode.Full, Item: new ToolStripMenuItem("전체 화면 캡처")),
         };
+        menu.Items.Add(new ToolStripMenuItem("보관함 열기", null, (_, _) => Later(ShowHistory)) { Font = new Font(SystemFonts.MenuFont ?? SystemFonts.DefaultFont, FontStyle.Bold) });
+        menu.Items.Add(new ToolStripSeparator());
         foreach (var (mode, item) in modes)
         {
             item.Click += (_, _) => Later(() => Run(mode));
@@ -46,10 +51,14 @@ internal sealed class TrayContext : ApplicationContext
         menu.Opening += (_, _) =>
         {
             foreach (var (mode, item) in modes) item.Checked = mode == _settings.LastMode;
+            bool plainPrtSc = _settings.Hotkeys.Trigger == Keys.PrintScreen;
+            modes[0].Item.Text = plainPrtSc ? "자유 캡처 (Shift+PrtSc)" : "자유 캡처";
+            modes[1].Item.Text = plainPrtSc ? "창 캡처 (Alt+PrtSc)" : "창 캡처";
+            modes[2].Item.Text = plainPrtSc ? "전체 화면 캡처 (Ctrl+PrtSc)" : "전체 화면 캡처";
         };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("저장 폴더 열기", null, (_, _) => OpenSaveFolder());
-        menu.Items.Add("설정…", null, (_, _) => ShowSettings());
+        menu.Items.Add("옵션…", null, (_, _) => ShowSettings());
         menu.Items.Add("또또캡처 정보...", null, (_, _) => ShowAbout());
         menu.Items.Add("바뀐 점...", null, (_, _) => Later(() => _ = ShowNotesAsync()));
         menu.Items.Add("업데이트 확인", null, (_, _) => Later(() => _ = CheckForUpdatesManuallyAsync()));
@@ -59,16 +68,16 @@ internal sealed class TrayContext : ApplicationContext
         _tray = new NotifyIcon
         {
             Icon = _icon,
-            Text = "또또캡처 - PrtSc 로 캡처",
+            Text = IdleTip(),
             ContextMenuStrip = menu,
             Visible = true,
         };
         _tray.MouseDoubleClick += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left) Later(() => Run(_settings.LastMode));
+            if (e.Button == MouseButtons.Left) Later(() => RunOverlay(_settings.LastMode));
         };
 
-        _hook = new KeyboardHook(_invoker);
+        _hook = new KeyboardHook(_invoker) { Hotkeys = _settings.Hotkeys };
         _delayTimer.Tick += (_, _) =>
         {
             _delayRemaining--;
@@ -79,15 +88,15 @@ internal sealed class TrayContext : ApplicationContext
             }
             _delayTimer.Stop();
             _busy = false;
-            _tray.Text = "또또캡처 - PrtSc 로 캡처";
+            _tray.Text = IdleTip();
             RunNow(_delayedMode);
         };
-        _hook.PrintScreenPressed += OnPrintScreen;
+        _hook.TriggerPressed += OnTrigger;
         if (!_hook.Install())
         {
-            _tray.ShowBalloonTip(5000, "또또캡처", "PrtSc 키를 가로채지 못했습니다. 트레이 메뉴로 캡처할 수 있습니다.", ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(5000, "또또캡처", "호출 키를 가로채지 못했습니다. 트레이 메뉴로 캡처할 수 있습니다.", ToolTipIcon.Warning);
         }
-        else if (AppSettings.IsSnippingToolOnPrintScreen())
+        else if (_settings.Hotkeys.Trigger == Keys.PrintScreen && AppSettings.IsSnippingToolOnPrintScreen())
         {
             _tray.ShowBalloonTip(6000, "또또캡처",
                 "윈도우 설정의 'Print Screen 키로 화면 캡처 열기'가 켜져 있습니다. 겹치면 설정 > 접근성 > 키보드에서 꺼 주세요.",
@@ -95,7 +104,7 @@ internal sealed class TrayContext : ApplicationContext
         }
         else
         {
-            _tray.ShowBalloonTip(2500, "또또캡처", "실행 중입니다. PrtSc 를 누르면 캡처합니다.", ToolTipIcon.None);
+            _tray.ShowBalloonTip(2500, "또또캡처", $"실행 중입니다. {HotkeyConfig.Format(_settings.Hotkeys.Trigger)} 를 누르면 캡처합니다.", ToolTipIcon.None);
         }
         Log.Write("시작");
         _tray.BalloonTipClicked += (_, _) =>
@@ -104,6 +113,8 @@ internal sealed class TrayContext : ApplicationContext
         };
         _ = CheckForUpdatesInBackgroundAsync();
     }
+
+    private string IdleTip() => $"또또캡처 - {HotkeyConfig.Format(_settings.Hotkeys.Trigger)} 로 방식 선택";
 
     private static Icon LoadIcon()
     {
@@ -129,14 +140,15 @@ internal sealed class TrayContext : ApplicationContext
         t.Start();
     }
 
-    private void OnPrintScreen(Keys mods)
+    private void OnTrigger(Keys mods)
     {
         if (_busy) return;
-        if (mods.HasFlag(Keys.Control)) Run(CaptureMode.Full);
-        else if (mods.HasFlag(Keys.Alt)) Run(CaptureMode.Window);
-        else if (mods.HasFlag(Keys.Shift)) Run(CaptureMode.Free);
-        else Run(_settings.LastMode);
+        var decision = CaptureTriggerPolicy.ResolveTrigger(_settings.Hotkeys.Trigger, mods, _settings.LastMode);
+        if (decision.InstantFull) Run(CaptureMode.Full);
+        else RunOverlay(decision.OverlayMode);
     }
+
+    private void RunOverlay(CaptureMode mode) => ScheduleCapture(mode == CaptureMode.Full ? CaptureMode.Free : mode, _settings.DelaySeconds);
 
     private void Run(CaptureMode mode)
     {
@@ -169,6 +181,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private void Remember(CaptureMode mode, bool lasso)
     {
+        if (mode == CaptureMode.Full) return;
         if (_settings.LastMode == mode && _settings.LastLasso == lasso) return;
         _settings.LastMode = mode;
         _settings.LastLasso = lasso;
@@ -185,7 +198,10 @@ internal sealed class TrayContext : ApplicationContext
             CloseToast();
             var sw = Stopwatch.StartNew();
             var snap = ScreenGrabber.Grab(_settings.IncludeCursor);
-            var overlay = new OverlayForm(snap, mode, _settings.LastLasso, _settings.ShowMagnifier);
+            var overlay = new OverlayForm(snap, mode, _settings.LastLasso, _settings.ShowMagnifier,
+                _settings.Hotkeys, _history.Count, _history.MaxCount);
+            overlay.HistoryRequested += () => _invoker.BeginInvoke(ShowHistory);
+            overlay.SettingsRequested += () => _invoker.BeginInvoke(ShowSettings);
             overlay.Completed += result =>
             {
                 _hook.OverlayKeyFilter = null;
@@ -199,7 +215,7 @@ internal sealed class TrayContext : ApplicationContext
                     snap.Dispose();
                 });
                 _busy = false;
-                Remember(result?.Kind == CaptureKind.FullScreen ? CaptureMode.Full : overlay.Mode, overlay.Lasso);
+                Remember(overlay.Mode, overlay.Lasso);
                 if (result != null) Deliver(result);
             };
             _overlay = overlay;
@@ -237,24 +253,28 @@ internal sealed class TrayContext : ApplicationContext
             if (_settings.AutoSave)
             {
                 savedPath = Save(result);
-                notes.Add("저장: " + Path.GetFileName(savedPath));
+                notes.Add("파일로 저장됨");
             }
-            if (_settings.CopyToClipboard)
-            {
-                if (ClipboardHelper.SetImage(result.Image)) notes.Add("클립보드에 복사됨");
-                else notes.Add("클립보드 복사 실패");
-            }
-            _lastCapture?.Dispose();
-            _lastCapture = (Bitmap)result.Image.Clone();
+            // 클립보드 복사는 항상 한다(바로 Ctrl+V). 보관함에도 함께 넣는다.
+            bool copied = ClipboardHelper.SetImage(result.Image);
+            notes.Add(copied ? "클립보드에 복사됨" : "클립보드 복사 실패");
+            var stored = _history.Add(result.Image, result.Kind, result.Time, savedPath);
             Log.Write($"{result.KindName} 캡처 {result.Image.Width}x{result.Image.Height} {savedPath}");
             if (_settings.ShowPreview)
             {
+                notes.Add("눌러서 보관함 열기");
                 _toast = new ToastForm(result.Image, $"{result.KindName} 캡처  {result.Image.Width} × {result.Image.Height}",
-                    string.Join("\n", notes), savedPath, OpenAnnotator);
+                    string.Join("\n", notes), savedPath, ShowHistory,
+                    () =>
+                    {
+                        // 토스트가 닫힌 뒤에도 쓸 수 있게 보관함 항목에서 이미지를 다시 꺼낸다.
+                        using var image = stored.LoadImage();
+                        PinImage(image);
+                    });
                 _toast.FormClosed += (s, _) => { if (ReferenceEquals(_toast, s)) _toast = null; ((Form)s!).Dispose(); };
                 _toast.Show();
             }
-            if (_settings.OpenAnnotatorAfterCapture) OpenAnnotator();
+            if (_settings.OpenAnnotatorAfterCapture) OpenAnnotator(result.Image, result.Kind);
         }
         catch (Exception ex)
         {
@@ -266,11 +286,33 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private void OpenAnnotator()
+    private void OpenAnnotator(Bitmap image, CaptureKind kind)
     {
-        if (_lastCapture == null) return;
-        using var editor = new AnnotationForm(_lastCapture, _settings.ThemeMode);
+        using var editor = new AnnotationForm(image, _settings.ThemeMode)
+        {
+            // 원본은 보관함에 그대로 두고, 편집본을 맨 앞에 새 항목으로 넣는다.
+            SavedToHistory = edited =>
+            {
+                _history.Add(edited, kind, DateTime.Now);
+                if (_historyForm != null && !_historyForm.IsDisposed) _historyForm.ShowMessage("편집한 이미지를 보관함에 저장했습니다");
+            },
+            PinRequested = PinImage,
+        };
         editor.ShowDialog();
+    }
+
+    /// <summary>이미지를 항상 위 창으로 화면에 고정한다. 창이 복사본을 들고 있어 넘긴 이미지는 바로 닫아도 된다.</summary>
+    private void PinImage(Bitmap image)
+    {
+        try
+        {
+            var pin = new PinForm(image, _settings.SaveFolder, _settings.MakeFileName);
+            _pins.Add(pin);
+            pin.FormClosed += (_, _) => { _pins.Remove(pin); pin.Dispose(); };
+            pin.Show();
+            pin.Activate();
+        }
+        catch (Exception ex) { Fail(ex); }
     }
 
     private string Save(CaptureResult result)
@@ -307,10 +349,38 @@ internal sealed class TrayContext : ApplicationContext
             _settingsForm.Activate();
             return;
         }
-        _settingsForm = new SettingsForm(_settings);
-        _settingsForm.FormClosed += (_, _) => { _settingsForm?.Dispose(); _settingsForm = null; };
+        _settingsForm = new SettingsForm(_settings, paused => _hook.SuspendCapture = paused,
+            () => _ = ShowNotesAsync(), ShowAbout);
+        _settingsForm.Applied += OnSettingsApplied;
+        _settingsForm.FormClosed += (_, _) => { _hook.SuspendCapture = false; _settingsForm?.Dispose(); _settingsForm = null; };
         _settingsForm.Show();
         _settingsForm.Activate();
+    }
+
+    private void OnSettingsApplied()
+    {
+        _hook.Hotkeys = _settings.Hotkeys;
+        _tray.Text = IdleTip();
+        _history.Resize(_settings.MaxHistoryCount);
+        _historyForm?.RefreshList();
+    }
+
+    private void ShowHistory()
+    {
+        CloseToast();
+        if (_historyForm != null && !_historyForm.IsDisposed)
+        {
+            if (_historyForm.WindowState == FormWindowState.Minimized) _historyForm.WindowState = FormWindowState.Normal;
+            _historyForm.RefreshList();
+            _historyForm.SelectLatest();
+            _historyForm.Activate();
+            return;
+        }
+        _historyForm = new HistoryForm(_history, _settings, ShowSettings, () => _ = ShowNotesAsync(), ShowAbout, PinImage);
+        _historyForm.FormClosed += (_, _) => { _historyForm?.Dispose(); _historyForm = null; };
+        _historyForm.Show();
+        _historyForm.SelectLatest();
+        _historyForm.Activate();
     }
 
     private void ShowAbout()
@@ -393,7 +463,9 @@ internal sealed class TrayContext : ApplicationContext
         CloseToast();
         _settingsForm?.Close();
         _aboutForm?.Close();
-        _lastCapture?.Dispose();
+        _historyForm?.Close();
+        foreach (var pin in _pins.ToList()) pin.Close();
+        _history.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _icon.Dispose();

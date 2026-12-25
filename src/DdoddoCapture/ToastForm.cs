@@ -10,15 +10,17 @@ internal sealed class ToastForm : Form
     private readonly string _title;
     private readonly string _detail;
     private readonly string? _filePath;
-    private readonly Action? _edit;
+    private readonly Action? _openHistory;
+    private readonly Action? _pinRequested;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 3500 };
 
-    public ToastForm(Bitmap image, string title, string detail, string? filePath, Action? edit = null)
+    public ToastForm(Bitmap image, string title, string detail, string? filePath, Action? openHistory = null, Action? pinRequested = null)
     {
         _title = title;
         _detail = detail;
         _filePath = filePath;
-        _edit = edit;
+        _openHistory = openHistory;
+        _pinRequested = pinRequested;
 
         AutoScaleMode = AutoScaleMode.None; // 크기는 아래에서 DPI 를 보고 직접 정한다.
         FormBorderStyle = FormBorderStyle.None;
@@ -29,7 +31,7 @@ internal sealed class ToastForm : Form
         DoubleBuffered = true;
         Cursor = Cursors.Hand;
         var scale = DeviceDpi / 96f;
-        Size = new Size((int)(340 * scale), (int)(96 * scale));
+        Size = new Size((int)((pinRequested != null ? 410 : 360) * scale), (int)(112 * scale));
         int thumbH = Height - (int)(16 * scale);
         int thumbW = (int)(thumbH * 1.5);
         _thumb = MakeThumb(image, thumbW, thumbH);
@@ -61,9 +63,23 @@ internal sealed class ToastForm : Form
         _timer.Start();
     }
 
+    /// <summary>오른쪽 아래의 `화면에 고정` 알약 자리.</summary>
+    private Rectangle PinRect()
+    {
+        var scale = DeviceDpi / 96f;
+        int w = (int)(92 * scale), h = (int)(26 * scale), margin = (int)(8 * scale);
+        return new Rectangle(Width - w - margin, Height - h - margin, w, h);
+    }
+
     private void OnClick(object? sender, MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left && _edit != null) { Close(); _edit(); return; }
+        if (e.Button == MouseButtons.Left && _pinRequested != null && PinRect().Contains(e.Location))
+        {
+            Close();
+            _pinRequested();
+            return;
+        }
+        if (e.Button == MouseButtons.Left && _openHistory != null) { Close(); _openHistory(); return; }
         try
         {
             if (_filePath != null && File.Exists(_filePath))
@@ -106,9 +122,24 @@ internal sealed class ToastForm : Form
         var titleRect = new Rectangle(x, pad, Width - x - pad, (Height - pad * 2) / 2);
         var detailRect = new Rectangle(x, pad + titleRect.Height, titleRect.Width, titleRect.Height);
         using var titleFont = new Font("맑은 고딕", 10f, FontStyle.Bold);
-        using var detailFont = new Font("맑은 고딕", 8.5f);
+        using var detailFont = new Font("맑은 고딕", 9.5f);
         TextRenderer.DrawText(g, _title, titleFont, titleRect, Color.White, TextFormatFlags.Left | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(g, _detail, detailFont, detailRect, Color.FromArgb(180, 186, 194), TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+
+        if (_pinRequested != null)
+        {
+            var pill = PinRect();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = ThemeHelper.RoundedRect(new RectangleF(pill.X, pill.Y, pill.Width - 1, pill.Height - 1), pill.Height / 2f))
+            {
+                using var fill = new SolidBrush(Color.FromArgb(0, 112, 163));
+                g.FillPath(fill, path);
+                using var edge = new Pen(Color.FromArgb(0, 168, 232), 1);
+                g.DrawPath(edge, path);
+            }
+            g.SmoothingMode = SmoothingMode.None;
+            TextRenderer.DrawText(g, "화면에 고정", detailFont, pill, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
     }
 
     protected override void Dispose(bool disposing)
