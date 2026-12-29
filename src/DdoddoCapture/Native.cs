@@ -95,6 +95,12 @@ internal static class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr GetModuleHandle(string? lpModuleName);
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vKey);
 
@@ -168,6 +174,19 @@ internal static class Native
     public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     public static bool IsKeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>OS 에 회수 가능한 프로세스 페이지를 반환하도록 요청한다. 실패는 앱 동작에 영향을 주지 않는다.</summary>
+    public static void TrimProcessMemory()
+    {
+        try
+        {
+            SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+        }
+        catch (Exception)
+        {
+            // 메모리 최적화는 best effort이며, 미지원 환경에서도 앱은 계속 동작해야 한다.
+        }
+    }
 
     public static string GetClassName(IntPtr hWnd)
     {

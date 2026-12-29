@@ -13,6 +13,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Icon _icon;
     private readonly System.Windows.Forms.Timer _delayTimer = new() { Interval = 1000 };
     private readonly System.Windows.Forms.Timer _laterTimer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _memoryTrimTimer = new() { Interval = 4000 };
     private readonly Queue<Action> _laterActions = new();
     private readonly ContextMenuStrip _menu = new();
     private Font? _menuBoldFont;
@@ -25,6 +26,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly CaptureHistoryStore _history;
     private ReleaseInfo? _availableRelease;
     private bool _busy;
+    private bool _annotationOpen;
+    private bool _exiting;
     private int _delayRemaining;
     private CaptureMode _delayedMode;
 
@@ -38,6 +41,18 @@ internal sealed class TrayContext : ApplicationContext
         {
             _laterTimer.Stop();
             while (_laterActions.Count > 0) _laterActions.Dequeue()();
+        };
+        _memoryTrimTimer.Tick += (_, _) =>
+        {
+            _memoryTrimTimer.Stop();
+            if (_busy || _annotationOpen || _overlay is { IsDisposed: false } ||
+                _historyForm is { IsDisposed: false } || _settingsForm is { IsDisposed: false } ||
+                _aboutForm is { IsDisposed: false } || _pins.Count > 0)
+                return;
+
+            _history.ReleaseThumbnails();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+            Native.TrimProcessMemory();
         };
 
         _icon = LoadIcon();
@@ -222,6 +237,7 @@ internal sealed class TrayContext : ApplicationContext
                 _busy = false;
                 Remember(overlay.Mode, overlay.Lasso);
                 if (result != null) Deliver(result);
+                ScheduleMemoryTrim();
             };
             _overlay = overlay;
             _hook.OverlayKeyFilter = k => _overlay?.HandleKey(k) ?? false;
@@ -290,6 +306,7 @@ internal sealed class TrayContext : ApplicationContext
         finally
         {
             result.Image.Dispose();
+            ScheduleMemoryTrim();
         }
     }
 
@@ -311,7 +328,13 @@ internal sealed class TrayContext : ApplicationContext
             },
             PinRequested = PinImage,
         };
-        editor.ShowDialog();
+        _annotationOpen = true;
+        try { editor.ShowDialog(); }
+        finally
+        {
+            _annotationOpen = false;
+            ScheduleMemoryTrim();
+        }
     }
 
     /// <summary>이미지를 항상 위 창으로 화면에 고정한다. 창이 복사본을 들고 있어 넘긴 이미지는 바로 닫아도 된다.</summary>
@@ -321,7 +344,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             var pin = new PinForm(image, _settings.SaveFolder, _settings.MakeFileName);
             _pins.Add(pin);
-            pin.FormClosed += (_, _) => { _pins.Remove(pin); pin.Dispose(); };
+            pin.FormClosed += (_, _) => { _pins.Remove(pin); pin.Dispose(); ScheduleMemoryTrim(); };
             pin.Show();
             pin.Activate();
         }
@@ -365,7 +388,13 @@ internal sealed class TrayContext : ApplicationContext
         _settingsForm = new SettingsForm(_settings, paused => _hook.SuspendCapture = paused,
             () => _ = ShowNotesAsync(), ShowAbout);
         _settingsForm.Applied += OnSettingsApplied;
-        _settingsForm.FormClosed += (_, _) => { _hook.SuspendCapture = false; _settingsForm?.Dispose(); _settingsForm = null; };
+        _settingsForm.FormClosed += (_, _) =>
+        {
+            _hook.SuspendCapture = false;
+            _settingsForm?.Dispose();
+            _settingsForm = null;
+            ScheduleMemoryTrim();
+        };
         _settingsForm.Show();
         _settingsForm.Activate();
     }
@@ -390,10 +419,22 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         _historyForm = new HistoryForm(_history, _settings, ShowSettings, () => _ = ShowNotesAsync(), ShowAbout, PinImage);
-        _historyForm.FormClosed += (_, _) => { _historyForm?.Dispose(); _historyForm = null; };
+        _historyForm.FormClosed += (_, _) =>
+        {
+            _historyForm?.Dispose();
+            _historyForm = null;
+            ScheduleMemoryTrim();
+        };
         _historyForm.Show();
         _historyForm.SelectLatest();
         _historyForm.Activate();
+    }
+
+    private void ScheduleMemoryTrim()
+    {
+        if (_exiting) return;
+        _memoryTrimTimer.Stop();
+        _memoryTrimTimer.Start();
     }
 
     private void ShowAbout()
@@ -409,6 +450,7 @@ internal sealed class TrayContext : ApplicationContext
         {
             _aboutForm?.Dispose();
             _aboutForm = null;
+            ScheduleMemoryTrim();
         };
         _aboutForm.Show();
         _aboutForm.Activate();
@@ -468,12 +510,15 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        _exiting = true;
         Log.Write("종료");
         _hook.Dispose();
         _delayTimer.Stop();
         _delayTimer.Dispose();
         _laterTimer.Stop();
         _laterTimer.Dispose();
+        _memoryTrimTimer.Stop();
+        _memoryTrimTimer.Dispose();
         _laterActions.Clear();
         _overlay?.Close();
         CloseToast();

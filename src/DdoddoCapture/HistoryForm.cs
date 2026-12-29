@@ -160,6 +160,7 @@ internal sealed class HistoryForm : Form
             _preview.Image = null;
             _currentImage?.Dispose();
             _currentImage = null;
+            _store.ReleaseThumbnails();
         };
         Shown += (_, _) => _list.Focus();
 
@@ -306,11 +307,12 @@ internal sealed class HistoryForm : Form
         float s = DeviceDpi / 96f;
         int pad = (int)(8 * s);
         var thumbBox = new Rectangle(e.Bounds.X + pad, e.Bounds.Y + pad, (int)(104 * s), e.Bounds.Height - pad * 2);
-        double scale = Math.Min((double)thumbBox.Width / item.Thumbnail.Width, (double)thumbBox.Height / item.Thumbnail.Height);
-        int w = Math.Max(1, (int)(item.Thumbnail.Width * scale)), h = Math.Max(1, (int)(item.Thumbnail.Height * scale));
+        var thumbnail = item.Thumbnail;
+        double scale = Math.Min((double)thumbBox.Width / thumbnail.Width, (double)thumbBox.Height / thumbnail.Height);
+        int w = Math.Max(1, (int)(thumbnail.Width * scale)), h = Math.Max(1, (int)(thumbnail.Height * scale));
         var dest = new Rectangle(thumbBox.X + (thumbBox.Width - w) / 2, thumbBox.Y + (thumbBox.Height - h) / 2, w, h);
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.DrawImage(item.Thumbnail, dest);
+        g.DrawImage(thumbnail, dest);
         using (var pen = new Pen(_dark ? Color.FromArgb(70, 78, 88) : Color.FromArgb(205, 210, 215))) g.DrawRectangle(pen, dest.X, dest.Y, dest.Width - 1, dest.Height - 1);
 
         int tx = thumbBox.Right + pad;

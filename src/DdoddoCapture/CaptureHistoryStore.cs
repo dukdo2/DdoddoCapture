@@ -31,6 +31,8 @@ internal sealed class CaptureHistoryItem : IDisposable
 
     private byte[]? _png;
     private string? _spillPath;
+    private Bitmap? _thumbnail;
+    private bool _disposed;
     private readonly int _pngLength;
 
     public int Id { get; }
@@ -39,7 +41,17 @@ internal sealed class CaptureHistoryItem : IDisposable
     public int Width { get; }
     public int Height { get; }
     public string? SavedPath { get; }
-    public Bitmap Thumbnail { get; }
+    /// <summary>필요할 때만 생성하는 작은 GDI 썸네일.</summary>
+    public Bitmap Thumbnail
+    {
+        get
+        {
+            if (_disposed) throw new ArgumentException("비트맵이 이미 해제되었습니다.", nameof(Thumbnail));
+            return _thumbnail ??= MakeThumbnailFromStoredImage();
+        }
+    }
+
+    internal bool IsThumbnailLoaded => _thumbnail != null && !_disposed;
     public int PngBytes => _pngLength;
 
     /// <summary>PNG 바이트를 RAM 에 들고 있으면 true, 디스크 캐시로 내려갔으면 false.</summary>
@@ -59,7 +71,6 @@ internal sealed class CaptureHistoryItem : IDisposable
         SavedPath = savedPath;
         _png = png ?? PngCodec.Encode(image);
         _pngLength = _png.Length;
-        Thumbnail = MakeThumbnail(image);
     }
 
     public string KindName => CaptureResult.NameOf(Kind);
@@ -140,9 +151,24 @@ internal sealed class CaptureHistoryItem : IDisposable
         return bmp;
     }
 
+    private Bitmap MakeThumbnailFromStoredImage()
+    {
+        using var image = LoadImage();
+        return MakeThumbnail(image);
+    }
+
+    /// <summary>창이 닫힐 때 GDI 핸들을 즉시 반환한다. 다음 접근에서 다시 만든다.</summary>
+    internal void ReleaseThumbnail()
+    {
+        if (_thumbnail == null) return;
+        _thumbnail.Dispose();
+        _thumbnail = null;
+    }
+
     public void Dispose()
     {
-        Thumbnail.Dispose();
+        _disposed = true;
+        _thumbnail?.Dispose();
         var path = _spillPath;
         _spillPath = null;
         _png = null;
@@ -193,6 +219,12 @@ internal sealed class CaptureHistoryStore : IDisposable
     public IReadOnlyList<CaptureHistoryItem> Items => _items;
 
     public int Count => _items.Count;
+
+    /// <summary>모든 항목의 현재 썸네일 GDI 비트맵을 즉시 해제한다.</summary>
+    public void ReleaseThumbnails()
+    {
+        foreach (var item in _items) item.ReleaseThumbnail();
+    }
 
     /// <summary>항목이 추가·삭제되거나 보관 개수가 줄어 정리되면 발생한다.</summary>
     public event Action? Changed;
