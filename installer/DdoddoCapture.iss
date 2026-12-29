@@ -1,5 +1,5 @@
 ﻿#define MyAppName "또또캡처"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Ddoddo"
 #define MyAppExeName "DdoddoCapture.exe"
 
@@ -25,17 +25,22 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "바탕 화면 바로 가기 만들기"; GroupDescription: "추가 바로 가기:"; Flags: unchecked
-Name: "startup"; Description: "Windows 시작 시 자동 실행"; GroupDescription: "추가 설정:"; Flags: unchecked
+Name: "startup"; Description: "Windows 시작 시 자동 실행"; GroupDescription: "추가 설정:"
 
 [Files]
 Source: "..\dist\DdoddoCapture.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+Type: files; Name: "{userstartup}\또또캡처.lnk"
+
 [Icons]
 Name: "{group}\또또캡처"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\또또캡처"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{userstartup}\또또캡처"; Filename: "{app}\{#MyAppExeName}"; Tasks: startup
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DdoddoCapture"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "또또캡처 실행"; Flags: postinstall nowait skipifsilent

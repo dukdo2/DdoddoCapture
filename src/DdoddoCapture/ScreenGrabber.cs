@@ -37,6 +37,7 @@ internal static class ScreenGrabber
     private static readonly HashSet<string> SkipClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", // 바탕 화면: 창 대신 모니터를 고르게 한다.
+        "EdgeUiInputTopWndClass", "DummyDwmListenerWindow", // 화면에 보이지 않는 시스템 고스트 창
     };
 
     public static Rectangle VirtualScreen => SystemInformation.VirtualScreen;
@@ -74,23 +75,26 @@ internal static class ScreenGrabber
     {
         var list = new List<WindowInfo>();
         uint myPid = (uint)Environment.ProcessId;
+        var virtualBounds = VirtualScreen;
+        var transient = TransientOwnWindows();
         Native.EnumWindows((hWnd, _) =>
         {
             try
             {
                 if (!Native.IsWindowVisible(hWnd) || Native.IsIconic(hWnd) || Native.IsCloaked(hWnd))
                     return true;
-                Native.GetWindowThreadProcessId(hWnd, out uint pid);
                 int ex = Native.GetWindowLong(hWnd, Native.GWL_EXSTYLE);
-                var title = Native.GetWindowText(hWnd);
-                if (pid == myPid && ShouldSkipOwnWindow(ex, title, isOverlayOrToast: false)) return true;
-                if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
-                if ((ex & Native.WS_EX_TRANSPARENT) != 0) return true; // 클릭이 통과하는 덧씌운 창
+                byte? alpha = null;
+                if ((ex & Native.WS_EX_LAYERED) != 0
+                    && Native.GetLayeredWindowAttributes(hWnd, out uint colorKey, out byte a, out uint flags)
+                    && (flags & Native.LWA_ALPHA) != 0)
+                    alpha = a;
+                Native.GetWindowThreadProcessId(hWnd, out uint pid);
+                bool isTransient = pid == myPid && transient.Contains(hWnd);
                 var cls = Native.GetClassName(hWnd);
-                if (SkipClasses.Contains(cls)) return true;
                 var r = Native.GetVisibleBounds(hWnd);
-                if (r.Width < 8 || r.Height < 8) return true;
-                list.Add(new WindowInfo(hWnd, r, title, cls));
+                if (!ShouldIncludeWindow(true, false, false, ex, alpha, cls, r, virtualBounds, isTransient)) return true;
+                list.Add(new WindowInfo(hWnd, r, Native.GetWindowText(hWnd), cls));
             }
             catch (Exception e)
             {
@@ -101,8 +105,34 @@ internal static class ScreenGrabber
         return list;
     }
 
-    internal static bool ShouldSkipOwnWindow(int exStyle, string title, bool isOverlayOrToast)
-        => isOverlayOrToast || (exStyle & Native.WS_EX_TOOLWINDOW) != 0 || string.IsNullOrWhiteSpace(title);
+    /// <summary>캡처 화면(OverlayForm)과 미리보기 알림(ToastForm) 핸들. 이 둘만 창 목록에서 뺀다.</summary>
+    private static HashSet<IntPtr> TransientOwnWindows()
+    {
+        var set = new HashSet<IntPtr>();
+        foreach (Form f in Application.OpenForms)
+        {
+            if (f is OverlayForm or ToastForm && f.IsHandleCreated) set.Add(f.Handle);
+        }
+        return set;
+    }
+
+    /// <summary>
+    /// 창 캡처에서 고를 수 있는 창인지. 도구 창·작업 표시줄·위젯·고정 창도 보이면 모두 포함하고,
+    /// 사라진 창·클릭이 통과하는 투명 덮개·완전 투명 창·바탕 화면·시스템 고스트·너무 작은 창·화면 밖 창,
+    /// 그리고 캡처 화면/알림 자신만 뺀다.
+    /// </summary>
+    /// <param name="layeredAlpha">LWA_ALPHA 가 걸린 레이어드 창의 알파값. 해당 없으면 null.</param>
+    internal static bool ShouldIncludeWindow(bool visible, bool iconic, bool cloaked, int exStyle, byte? layeredAlpha,
+        string className, Rectangle bounds, Rectangle virtualBounds, bool isOwnOverlayOrToast)
+    {
+        if (!visible || iconic || cloaked || isOwnOverlayOrToast) return false;
+        const int clickThroughLayer = Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT;
+        if ((exStyle & clickThroughLayer) == clickThroughLayer) return false;
+        if ((exStyle & Native.WS_EX_LAYERED) != 0 && layeredAlpha == 0) return false;
+        if (SkipClasses.Contains(className ?? "")) return false;
+        if (bounds.Width < 8 || bounds.Height < 8) return false;
+        return bounds.IntersectsWith(virtualBounds);
+    }
 
     private static void DrawCursor(Bitmap target, Point virtualOrigin)
     {

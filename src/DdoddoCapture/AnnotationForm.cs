@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace DdoddoCapture;
 
@@ -12,14 +13,21 @@ internal sealed class AnnotationForm : Form
     private readonly Label _zoomLabel = new() { AutoSize = true, TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(6, 6, 3, 0) };
     private readonly Dictionary<AnnotationTool, Button> _toolButtons = [];
     private readonly List<Button> _widthButtons = [];
+    private readonly StepperBox _widthBox;
+    private readonly StrokePreview _widthPreview;
     private readonly List<ColorSwatch> _swatches = [];
+    private readonly Font _uiFont = new("맑은 고딕", 10f);
+    private readonly ToolTip _toolTip = new();
+    private readonly System.Windows.Forms.Timer _settleTimer = new() { Interval = 160 };
+    private readonly ImageAttributes _edgeClamp = new();
+    private bool _fastRender; // 끌기·이동·확대 중에는 빠른 보간으로 그린다.
     private readonly Button _undoButton;
     private readonly Button _resetButton;
     private readonly string _themeMode;
     private AnnotationTool _tool = AnnotationTool.Arrow;
     private Color _color = AnnotationModel.Palette[0];
     private bool _colorChosen;
-    private int _widthLevel = 1; // 0 얇게, 1 보통, 2 굵게
+    private int _strokeWidth = AnnotationModel.NormalStroke; // 1-24px. 3단 단추(2/4/7)와 숫자 입력이 같은 값을 쓴다.
     private Point _start, _current;
     private bool _dragging;
     private bool _spaceDown, _panning;
@@ -29,21 +37,28 @@ internal sealed class AnnotationForm : Form
 
     /// <summary>편집 저장을 누르면 합성된 이미지를 넘긴다. 원본은 그대로 두고 보관함에 새 항목으로 넣을 때 쓴다.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    internal Action<Bitmap>? SavedToHistory { get; set; }
+    internal Action<Bitmap, byte[]>? SavedToHistory { get; set; }
 
     /// <summary>`화면에 고정` 을 누르면 지금 편집 결과를 넘긴다. 받는 쪽은 복사해서 쓰고, 넘긴 이미지는 이 창이 정리한다.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<Bitmap>? PinRequested { get; set; }
 
-    internal AnnotationForm(Bitmap image, string themeMode = "system")
+    /// <summary>선 굵기가 바뀔 때마다 새 굵기(1-24px)를 넘긴다. 설정에 저장해 다음 편집 창에서 이어 쓴다.</summary>
+    [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action<int>? StrokeWidthChanged { get; set; }
+
+    internal AnnotationForm(Bitmap image, string themeMode = "system", int strokeWidth = AnnotationModel.NormalStroke)
     {
+        _strokeWidth = AnnotationModel.ClampStroke(strokeWidth);
         _source = (Bitmap)image.Clone();
         _themeMode = themeMode;
         _view = new Rectangle(Point.Empty, _source.Size);
         Text = "또또캡처 - 주석 편집";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        Font = new Font("맑은 고딕", 10f);
+        Font = _uiFont;
+        _edgeClamp.SetWrapMode(WrapMode.TileFlipXY);
+        _settleTimer.Tick += (_, _) => { _settleTimer.Stop(); _fastRender = false; _canvas.Invalidate(); };
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1000, 480);
         Size = new Size(Math.Min(1180, Math.Max(1000, _source.Width + 48)), Math.Min(880, Math.Max(560, _source.Height + 190)));
@@ -66,12 +81,28 @@ internal sealed class AnnotationForm : Form
             int level = i;
             var b = AddButton(toolRow, AnnotationModel.StrokeNames[i], () => SelectWidth(level));
             _widthButtons.Add(b);
+            _toolTip.SetToolTip(b, $"{AnnotationModel.StrokeWidths[i]}px");
         }
+        _widthBox = new StepperBox(AnnotationModel.MinStroke, AnnotationModel.MaxStroke, _strokeWidth) { Margin = new Padding(6, 0, 0, 0) };
+        _widthBox.ValueChanged += (_, _) => SetStrokeWidth(_widthBox.Value);
+        _toolTip.SetToolTip(_widthBox, "선 굵기 1-24px  ( [ 가늘게  ] 굵게 )");
+        // 숫자 칸·미리보기는 한 덩어리로 묶어, 줄이 넘어가도 따로 떨어지지 않게 한다.
+        var widthGroup = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0) };
+        widthGroup.Controls.Add(_widthBox);
+        widthGroup.Controls.Add(new Label { Text = "px", AutoSize = true, Margin = new Padding(3, 7, 6, 0) });
+        _widthPreview = new StrokePreview(palette) { Margin = new Padding(0, 0, 0, 0) };
+        _widthPreview.Thickness = _strokeWidth;
+        _widthPreview.LineColor = _color;
+        _toolTip.SetToolTip(_widthPreview, "지금 색과 굵기 미리보기");
+        widthGroup.Controls.Add(_widthPreview);
+        widthGroup.Controls.Add(new Label { Text = "[ ] 키", AutoSize = true, Margin = new Padding(6, 7, 0, 0), ForeColor = SystemColors.GrayText });
+        toolRow.Controls.Add(widthGroup);
 
         var actionRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 2, 8, 6), WrapContents = true };
         for (int i = 0; i < AnnotationModel.Palette.Count; i++)
         {
             var swatch = new ColorSwatch(AnnotationModel.Palette[i], AnnotationModel.PaletteNames[i], palette.Foreground) { Selected = i == 0 };
+            _toolTip.SetToolTip(swatch, AnnotationModel.PaletteNames[i]);
             swatch.Click += (_, _) => { _colorChosen = true; SelectColor(swatch.SwatchColor); };
             _swatches.Add(swatch);
             actionRow.Controls.Add(swatch);
@@ -102,6 +133,7 @@ internal sealed class AnnotationForm : Form
         KeyDown += OnEditorKeyDown;
         KeyUp += (_, e) => { if (e.KeyCode == Keys.Space) { _spaceDown = false; UpdateCanvasCursor(); } };
         Shown += (_, _) => Fit();
+        _viewport.Scroll += (_, _) => MarkInteractive();
         _viewport.ViewportWheel += HandleWheel;
         _viewport.ViewportHorizontalWheel += delta => ScrollBy(-Math.Sign(delta) * 80, 0);
         ThemeHelper.Apply(this, themeMode);
@@ -125,6 +157,17 @@ internal sealed class AnnotationForm : Form
 
     private void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
+        bool bracket = e.KeyCode is Keys.OemOpenBrackets or Keys.Oem6;
+        if (_widthBox.ContainsFocus && !bracket)
+        {
+            // 굵기 숫자를 입력하는 중에는 숫자·글자 단축키(1-7, R, P …)가 도구를 바꾸지 않게 한다.
+            if (e.KeyCode is Keys.Enter or Keys.Escape)
+            {
+                _canvas.Focus();
+                e.Handled = true; e.SuppressKeyPress = true;
+            }
+            return;
+        }
         bool handled = true;
         if (e.KeyCode == Keys.Space) { _spaceDown = true; UpdateCanvasCursor(); }
         if (e.Control && e.KeyCode == Keys.Z) Undo();
@@ -137,6 +180,8 @@ internal sealed class AnnotationForm : Form
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.Up) ScrollBy(0, -60);
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.Down) ScrollBy(0, 60);
         else if (e.Modifiers == Keys.None && ToolForKey(e.KeyCode) is { } tool) SelectTool(tool);
+        else if (e.Modifiers == Keys.None && e.KeyCode == Keys.OemOpenBrackets) SetStrokeWidth(_strokeWidth - 1);
+        else if (e.Modifiers == Keys.None && e.KeyCode == Keys.Oem6) SetStrokeWidth(_strokeWidth + 1);
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.R) Reset();
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.P) PinCurrent();
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.Escape)
@@ -179,12 +224,14 @@ internal sealed class AnnotationForm : Form
         _viewport.AutoScrollMinSize = _canvas.Size;
         _viewport.AutoScrollPosition = scroll;
         _zoomLabel.Text = $"{_zoom:P0}";
+        MarkInteractive();
         _canvas.Invalidate();
     }
 
     private void ScrollBy(int dx, int dy)
     {
         var p = _viewport.AutoScrollPosition;
+        MarkInteractive();
         _viewport.AutoScrollPosition = new Point(Math.Max(0, -p.X + dx), Math.Max(0, -p.Y + dy));
     }
 
@@ -195,7 +242,15 @@ internal sealed class AnnotationForm : Form
         else ScrollBy(0, -e.Delta);
     }
 
-    private int CurrentWidth => AnnotationModel.StrokeForLevel(_widthLevel);
+    /// <summary>이동·확대가 이어지는 동안 빠른 보간을 쓰고, 잠시 멈추면 고품질로 다시 그린다.</summary>
+    private void MarkInteractive()
+    {
+        _fastRender = true;
+        _settleTimer.Stop();
+        _settleTimer.Start();
+    }
+
+    private int CurrentWidth => _strokeWidth;
 
     private void CanvasMouseDown(object? sender, MouseEventArgs e)
     {
@@ -211,7 +266,7 @@ internal sealed class AnnotationForm : Form
 
     private void CanvasMouseMove(object? sender, MouseEventArgs e)
     {
-        if (_panning) { _viewport.AutoScrollPosition = new Point(Math.Max(0, _panScrollStart.X - (e.X - _panStart.X)), Math.Max(0, _panScrollStart.Y - (e.Y - _panStart.Y))); return; }
+        if (_panning) { MarkInteractive(); _viewport.AutoScrollPosition = new Point(Math.Max(0, _panScrollStart.X - (e.X - _panStart.X)), Math.Max(0, _panScrollStart.Y - (e.Y - _panStart.Y))); return; }
         if (_dragging) { _current = ToImage(e.Location); _canvas.Invalidate(); }
     }
 
@@ -272,10 +327,19 @@ internal sealed class AnnotationForm : Form
         UpdateWidthHighlight();
     }
 
-    private void SelectWidth(int level)
+    private void SelectWidth(int level) => SetStrokeWidth(AnnotationModel.StrokeForLevel(level));
+
+    /// <summary>선 굵기를 1-24px 로 맞춰 단추·숫자 칸·미리보기에 반영하고 바뀌었으면 알린다.</summary>
+    private void SetStrokeWidth(int width)
     {
-        _widthLevel = Math.Clamp(level, 0, AnnotationModel.StrokeWidths.Count - 1);
+        // 0 이하는 ClampStroke 가 "지정 안 함(4px)"으로 보므로, 키로 내리다 1px 에서 4px 로 튀지 않게 직접 맞춘다.
+        int next = Math.Clamp(width, AnnotationModel.MinStroke, AnnotationModel.MaxStroke);
+        if (_widthBox.Value != next) _widthBox.Value = next; // 값이 바뀌면 ValueChanged 로 다시 들어온다.
+        if (next == _strokeWidth) { UpdateWidthHighlight(); return; }
+        _strokeWidth = next;
+        _widthPreview.Thickness = next;
         UpdateWidthHighlight();
+        StrokeWidthChanged?.Invoke(next);
     }
 
     private void UpdateToolHighlight()
@@ -290,13 +354,16 @@ internal sealed class AnnotationForm : Form
         for (int i = 0; i < _widthButtons.Count; i++)
         {
             _widthButtons[i].Enabled = usable;
-            ThemeHelper.SetPrimary(_widthButtons[i], usable && i == _widthLevel);
+            ThemeHelper.SetPrimary(_widthButtons[i], usable && AnnotationModel.StrokeWidths[i] == _strokeWidth);
         }
+        _widthBox.Enabled = usable;
+        _widthPreview.Enabled = usable;
     }
 
     private void SelectColor(Color color)
     {
         _color = color;
+        _widthPreview.LineColor = color;
         foreach (var swatch in _swatches) swatch.Selected = swatch.SwatchColor == color;
     }
 
@@ -338,11 +405,21 @@ internal sealed class AnnotationForm : Form
     private void PaintAnnotations(object? sender, PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.InterpolationMode = _zoom > 2f ? InterpolationMode.HighQualityBilinear : InterpolationMode.HighQualityBicubic;
+        g.InterpolationMode = AnnotationViewport.PickInterpolation(_fastRender || _dragging || _panning, _zoom);
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+        // 다시 그리는 영역에 해당하는 원본 부분만 확대해서 그린다(큰 이미지도 프레임이 떨어지지 않는다).
+        var src = AnnotationViewport.VisibleSource(e.ClipRectangle, _zoom, _view);
+        if (!src.IsEmpty)
+        {
+            float dx = (src.X - _view.X) * _zoom, dy = (src.Y - _view.Y) * _zoom;
+            float dw = src.Width * _zoom, dh = src.Height * _zoom;
+            PointF[] dest = [new(dx, dy), new(dx + dw, dy), new(dx, dy + dh)];
+            g.DrawImage(_source, dest, src, GraphicsUnit.Pixel, _edgeClamp);
+        }
+
         g.ScaleTransform(_zoom, _zoom);
         g.TranslateTransform(-_view.X, -_view.Y);
-        g.DrawImage(_source, new Rectangle(0, 0, _source.Width, _source.Height), 0, 0, _source.Width, _source.Height, GraphicsUnit.Pixel);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         foreach (var item in _model.Items) AnnotationRenderer.Draw(g, item, _source, _mosaics);
         if (_dragging) DrawPreview(g);
@@ -443,8 +520,9 @@ internal sealed class AnnotationForm : Form
         try
         {
             using var image = Render();
-            ClipboardHelper.SetImage(image);
-            SavedToHistory?.Invoke(image);
+            var png = PngCodec.Encode(image); // 클립보드와 보관함이 같은 바이트를 쓴다.
+            ClipboardHelper.SetImage(image, png);
+            SavedToHistory?.Invoke(image, png);
             Close();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "편집 저장 실패", MessageBoxButtons.OK, MessageBoxIcon.Error); }
@@ -454,10 +532,66 @@ internal sealed class AnnotationForm : Form
     {
         if (disposing)
         {
+            _settleTimer.Stop();
+            _settleTimer.Dispose();
             _mosaics.Dispose();
             _source.Dispose();
+            _edgeClamp.Dispose();
         }
         base.Dispose(disposing);
+        if (!disposing) return;
+        _toolTip.Dispose();
+        _uiFont.Dispose();
+    }
+
+    /// <summary>지금 색과 굵기로 그은 짧은 선을 보여 준다. 바탕은 선 색과 잘 구분되는 쪽으로 고른다.</summary>
+    private sealed class StrokePreview : Control
+    {
+        private readonly ThemeHelper.Palette _p;
+        private Color _line = AnnotationModel.Palette[0];
+        private int _width = AnnotationModel.NormalStroke;
+
+        public StrokePreview(ThemeHelper.Palette palette)
+        {
+            _p = palette;
+            Size = new Size(76, 32);
+            DoubleBuffered = true;
+            TabStop = false;
+        }
+
+        [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Color LineColor { get => _line; set { _line = value; Invalidate(); } }
+
+        [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public int Thickness
+        {
+            get => _width;
+            set { _width = AnnotationModel.ClampStroke(value); Invalidate(); }
+        }
+
+        /// <summary>선 색이 밝으면 어두운 바탕, 아주 어두우면 밝은 바탕, 그 외에는 입력칸 색.</summary>
+        internal static Color BackgroundFor(Color line, Color input)
+        {
+            double lum = (0.299 * line.R + 0.587 * line.G + 0.114 * line.B) / 255.0;
+            if (lum > 0.62) return Color.FromArgb(0x2B, 0x30, 0x38);
+            if (lum < 0.2) return Color.FromArgb(0xF0, 0xF2, 0xF4);
+            return input;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent?.BackColor ?? _p.Background);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var box = new Rectangle(0, 0, base.Width - 1, base.Height - 1);
+            using (var bg = new SolidBrush(BackgroundFor(_line, _p.Input))) g.FillRectangle(bg, box);
+            using (var border = new Pen(_p.ButtonBorder, 1)) g.DrawRectangle(border, box);
+            float thickness = Math.Min(_width, base.Height - 6);
+            var color = Enabled ? _line : Color.FromArgb(90, _line);
+            using var pen = new Pen(color, thickness) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            float pad = 6 + thickness / 2f;
+            g.DrawLine(pen, pad, base.Height / 2f, base.Width - pad, base.Height / 2f);
+        }
     }
 
     /// <summary>색 견본 단추. 지금 고른 색은 굵은 테두리로 표시한다.</summary>
@@ -476,7 +610,6 @@ internal sealed class AnnotationForm : Form
             TabStop = false;
             DoubleBuffered = true;
             AccessibleName = name;
-            new ToolTip().SetToolTip(this, name);
         }
 
         public Color SwatchColor { get; }

@@ -23,9 +23,13 @@ internal sealed class AppSettings
     public bool OpenAnnotatorAfterCapture { get; set; }
     /// <summary>보관함에 둘 최근 캡처 개수(1-100).</summary>
     public int MaxHistoryCount { get; set; } = CaptureHistoryStore.DefaultCount;
+    /// <summary>편집 창에서 마지막으로 고른 선 굵기(1-24px).</summary>
+    public int AnnotationStrokeWidth { get; set; } = AnnotationModel.NormalStroke;
     public HotkeyConfig Hotkeys { get; set; } = new();
 
     public static int NormalizeMaxHistoryCount(int count) => CaptureHistoryStore.Normalize(count);
+
+    public static int NormalizeStrokeWidth(int width) => AnnotationModel.ClampStroke(width);
 
     public static string NormalizeThemeMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
     {
@@ -47,6 +51,10 @@ internal sealed class AppSettings
     public static string SettingsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DdoddoCapture");
 
+    /// <summary>보관함 오래된 항목의 PNG 를 내려 두는 캐시 폴더(PC 마다 다르므로 로밍하지 않는다).</summary>
+    public static string HistorySpillDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DdoddoCapture", "history");
+
     private static string SettingsPath => Path.Combine(SettingsDir, "settings.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -65,6 +73,7 @@ internal sealed class AppSettings
                 settings.ThemeMode = NormalizeThemeMode(settings.ThemeMode);
                 settings.DelaySeconds = NormalizeDelaySeconds(settings.DelaySeconds);
                 settings.MaxHistoryCount = NormalizeMaxHistoryCount(settings.MaxHistoryCount);
+                settings.AnnotationStrokeWidth = NormalizeStrokeWidth(settings.AnnotationStrokeWidth);
                 settings.Hotkeys ??= new HotkeyConfig();
                 settings.Hotkeys.Normalize();
                 return settings;
@@ -96,18 +105,24 @@ internal sealed class AppSettings
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "DdoddoCapture";
 
+    private static string LegacyStartupShortcut =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "또또캡처.lnk");
+
     public static bool StartWithWindows
     {
         get
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return key?.GetValue(RunValue) is string s && s.Contains(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+            if (key?.GetValue(RunValue) is string s && s.Contains(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return File.Exists(LegacyStartupShortcut);
         }
         set
         {
             using var key = Registry.CurrentUser.CreateSubKey(RunKey);
             if (value) key.SetValue(RunValue, $"\"{Application.ExecutablePath}\"");
             else key.DeleteValue(RunValue, false);
+            try { if (File.Exists(LegacyStartupShortcut)) File.Delete(LegacyStartupShortcut); } catch { }
         }
     }
 

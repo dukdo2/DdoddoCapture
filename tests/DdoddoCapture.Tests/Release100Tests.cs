@@ -489,12 +489,12 @@ public sealed class Release100Tests
     // ── 버전 ──
 
     [Fact]
-    public void CurrentVersion_IsOnePointZero()
+    public void CurrentVersion_IsOnePointTwoZero()
     {
         var info = typeof(AnnotationModel).Assembly
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion;
-        Assert.StartsWith("1.0.0", info);
-        Assert.Equal(new Version(1, 0, 0, 0), typeof(AnnotationModel).Assembly.GetName().Version);
+        Assert.StartsWith("1.2.0", info);
+        Assert.Equal(new Version(1, 2, 0, 0), typeof(AnnotationModel).Assembly.GetName().Version);
     }
 }

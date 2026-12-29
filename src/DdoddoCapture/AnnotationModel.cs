@@ -15,7 +15,7 @@ internal sealed record Annotation(AnnotationTool Tool, Point Start, Point End, C
 {
     internal Rectangle Bounds => AnnotationModel.Normalize(Start, End);
     internal Color StrokeColor => Stroke.IsEmpty ? AnnotationModel.Palette[0] : Stroke;
-    internal int StrokeWidth => Width <= 0 ? AnnotationModel.NormalStroke : Width;
+    internal int StrokeWidth => AnnotationModel.ClampStroke(Width);
 }
 
 /// <summary>Annotation history and pixelation helpers, kept independent of the editor UI.</summary>
@@ -27,6 +27,13 @@ internal sealed class AnnotationModel
     internal const int ThinStroke = 2;
     internal const int NormalStroke = 4;
     internal const int ThickStroke = 7;
+
+    /// <summary>자유 굵기 조절 범위(px).</summary>
+    internal const int MinStroke = 1;
+    internal const int MaxStroke = 24;
+
+    /// <summary>배지·글자 크기는 이 굵기에서 더 커지지 않는다(굵은 선을 골라도 배지가 화면을 덮지 않게).</summary>
+    private const int MaxScaleStroke = 12;
 
     /// <summary>자르기로 남겨야 하는 최소 한 변(px). 이보다 작은 드래그는 실수로 보고 무시한다.</summary>
     internal const int MinCropSize = 8;
@@ -58,6 +65,9 @@ internal sealed class AnnotationModel
 
     /// <summary>선 굵기 단계(0-2)를 픽셀 굵기로 바꾼다. 범위를 벗어난 값은 가장 가까운 단계로 맞춘다.</summary>
     internal static int StrokeForLevel(int level) => StrokeWidths[Math.Clamp(level, 0, StrokeWidths.Count - 1)];
+
+    /// <summary>굵기를 1-24px 로 맞춘다. 0 이하(지정 안 함)는 보통(4px).</summary>
+    internal static int ClampStroke(int width) => width <= 0 ? NormalStroke : Math.Clamp(width, MinStroke, MaxStroke);
 
     /// <summary>임의의 굵기를 가장 가까운 3단계 값으로 맞춘다.</summary>
     internal static int SnapStroke(int width)
@@ -131,11 +141,11 @@ internal sealed class AnnotationModel
         return luminance > 0.62 ? Color.FromArgb(0x11, 0x18, 0x27) : Color.White;
     }
 
-    /// <summary>번호 배지 지름. 선 굵기 단계에 따라 24/32/44px 근처로 커진다.</summary>
-    internal static int BadgeDiameter(int strokeWidth) => 16 + SnapStroke(strokeWidth) * 4;
+    /// <summary>번호 배지 지름. 굵기에 비례해 커지며(2/4/7px → 24/32/44px), 12px 이상은 64px 로 멈춘다.</summary>
+    internal static int BadgeDiameter(int strokeWidth) => 16 + Math.Min(ClampStroke(strokeWidth), MaxScaleStroke) * 4;
 
-    /// <summary>글자 주석 글자 크기(px). 선 굵기 단계에 따라 16/20/26px.</summary>
-    internal static int TextPixelSize(int strokeWidth) => 12 + SnapStroke(strokeWidth) * 2;
+    /// <summary>글자 주석 글자 크기(px). 굵기에 비례해 커지며(2/4/7px → 16/20/26px), 최대 36px.</summary>
+    internal static int TextPixelSize(int strokeWidth) => 12 + Math.Min(ClampStroke(strokeWidth), MaxScaleStroke) * 2;
 
     /// <summary>
     /// 블록마다 평균 색으로 바꾼다(원본을 직접 바꾼다). 32bppArgb 로 한 번에 잠가 포인터로 처리하므로

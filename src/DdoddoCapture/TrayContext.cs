@@ -12,6 +12,10 @@ internal sealed class TrayContext : ApplicationContext
     private readonly KeyboardHook _hook;
     private readonly Icon _icon;
     private readonly System.Windows.Forms.Timer _delayTimer = new() { Interval = 1000 };
+    private readonly System.Windows.Forms.Timer _laterTimer = new() { Interval = 250 };
+    private readonly Queue<Action> _laterActions = new();
+    private readonly ContextMenuStrip _menu = new();
+    private Font? _menuBoldFont;
     private OverlayForm? _overlay;
     private ToastForm? _toast;
     private SettingsForm? _settingsForm;
@@ -28,17 +32,24 @@ internal sealed class TrayContext : ApplicationContext
     {
         _invoker.CreateControl();
         _ = _invoker.Handle;
+        CaptureHistoryStore.CleanSpillDirectory(); // 이전 실행이 남긴 캐시 파일 정리
         _history = new CaptureHistoryStore(_settings.MaxHistoryCount);
+        _laterTimer.Tick += (_, _) =>
+        {
+            _laterTimer.Stop();
+            while (_laterActions.Count > 0) _laterActions.Dequeue()();
+        };
 
         _icon = LoadIcon();
-        var menu = new ContextMenuStrip();
+        var menu = _menu;
+        _menuBoldFont = new Font(SystemFonts.MenuFont ?? SystemFonts.DefaultFont, FontStyle.Bold);
         var modes = new[]
         {
             (Mode: CaptureMode.Free, Item: new ToolStripMenuItem("자유 캡처")),
             (Mode: CaptureMode.Window, Item: new ToolStripMenuItem("창 캡처")),
             (Mode: CaptureMode.Full, Item: new ToolStripMenuItem("전체 화면 캡처")),
         };
-        menu.Items.Add(new ToolStripMenuItem("보관함 열기", null, (_, _) => Later(ShowHistory)) { Font = new Font(SystemFonts.MenuFont ?? SystemFonts.DefaultFont, FontStyle.Bold) });
+        menu.Items.Add(new ToolStripMenuItem("보관함 열기", null, (_, _) => Later(ShowHistory)) { Font = _menuBoldFont });
         menu.Items.Add(new ToolStripSeparator());
         foreach (var (mode, item) in modes)
         {
@@ -130,14 +141,9 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>트레이 메뉴가 닫힌 뒤에 찍히도록 조금 늦춘다.</summary>
     private void Later(Action action)
     {
-        var t = new System.Windows.Forms.Timer { Interval = 250 };
-        t.Tick += (_, _) =>
-        {
-            t.Stop();
-            t.Dispose();
-            action();
-        };
-        t.Start();
+        _laterActions.Enqueue(action);
+        _laterTimer.Stop();
+        _laterTimer.Start();
     }
 
     private void OnTrigger(Keys mods)
@@ -198,8 +204,7 @@ internal sealed class TrayContext : ApplicationContext
             CloseToast();
             var sw = Stopwatch.StartNew();
             var snap = ScreenGrabber.Grab(_settings.IncludeCursor);
-            var overlay = new OverlayForm(snap, mode, _settings.LastLasso, _settings.ShowMagnifier,
-                _settings.Hotkeys, _history.Count, _history.MaxCount);
+            var overlay = new OverlayForm(snap, mode, _settings.LastLasso, _settings.ShowMagnifier, _settings.Hotkeys);
             overlay.HistoryRequested += () => _invoker.BeginInvoke(ShowHistory);
             overlay.SettingsRequested += () => _invoker.BeginInvoke(ShowSettings);
             overlay.Completed += result =>
@@ -250,15 +255,17 @@ internal sealed class TrayContext : ApplicationContext
         var notes = new List<string>();
         try
         {
+            // PNG 는 한 번만 인코딩하고 파일·클립보드·보관함이 같은 바이트를 쓴다.
+            var png = PngCodec.Encode(result.Image);
             if (_settings.AutoSave)
             {
-                savedPath = Save(result);
+                savedPath = Save(result, png);
                 notes.Add("파일로 저장됨");
             }
             // 클립보드 복사는 항상 한다(바로 Ctrl+V). 보관함에도 함께 넣는다.
-            bool copied = ClipboardHelper.SetImage(result.Image);
+            bool copied = ClipboardHelper.SetImage(result.Image, png);
             notes.Add(copied ? "클립보드에 복사됨" : "클립보드 복사 실패");
-            var stored = _history.Add(result.Image, result.Kind, result.Time, savedPath);
+            var stored = _history.Add(result.Image, result.Kind, result.Time, savedPath, png);
             Log.Write($"{result.KindName} 캡처 {result.Image.Width}x{result.Image.Height} {savedPath}");
             if (_settings.ShowPreview)
             {
@@ -288,12 +295,18 @@ internal sealed class TrayContext : ApplicationContext
 
     private void OpenAnnotator(Bitmap image, CaptureKind kind)
     {
-        using var editor = new AnnotationForm(image, _settings.ThemeMode)
+        using var editor = new AnnotationForm(image, _settings.ThemeMode, AppSettings.NormalizeStrokeWidth(_settings.AnnotationStrokeWidth))
         {
-            // 원본은 보관함에 그대로 두고, 편집본을 맨 앞에 새 항목으로 넣는다.
-            SavedToHistory = edited =>
+            // 마지막으로 고른 굵기를 기억해 다음 편집 창에서 이어 쓴다.
+            StrokeWidthChanged = width =>
             {
-                _history.Add(edited, kind, DateTime.Now);
+                _settings.AnnotationStrokeWidth = AppSettings.NormalizeStrokeWidth(width);
+                try { _settings.Save(); } catch (Exception ex) { Log.Write($"굵기 설정 저장 실패: {ex.Message}"); }
+            },
+            // 원본은 보관함에 그대로 두고, 편집본을 맨 앞에 새 항목으로 넣는다.
+            SavedToHistory = (edited, png) =>
+            {
+                _history.Add(edited, kind, DateTime.Now, null, png);
                 if (_historyForm != null && !_historyForm.IsDisposed) _historyForm.ShowMessage("편집한 이미지를 보관함에 저장했습니다");
             },
             PinRequested = PinImage,
@@ -315,14 +328,14 @@ internal sealed class TrayContext : ApplicationContext
         catch (Exception ex) { Fail(ex); }
     }
 
-    private string Save(CaptureResult result)
+    private string Save(CaptureResult result, byte[] png)
     {
         Directory.CreateDirectory(_settings.SaveFolder);
         var baseName = _settings.MakeFileName(result.Time);
         var path = Path.Combine(_settings.SaveFolder, baseName + ".png");
         for (int i = 2; File.Exists(path); i++)
             path = Path.Combine(_settings.SaveFolder, $"{baseName}_{i}.png");
-        result.Image.Save(path, ImageFormat.Png);
+        File.WriteAllBytes(path, png);
         return path;
     }
 
@@ -459,6 +472,9 @@ internal sealed class TrayContext : ApplicationContext
         _hook.Dispose();
         _delayTimer.Stop();
         _delayTimer.Dispose();
+        _laterTimer.Stop();
+        _laterTimer.Dispose();
+        _laterActions.Clear();
         _overlay?.Close();
         CloseToast();
         _settingsForm?.Close();
@@ -468,6 +484,8 @@ internal sealed class TrayContext : ApplicationContext
         _history.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
+        _menu.Dispose();
+        _menuBoldFont?.Dispose();
         _icon.Dispose();
         _invoker.Dispose();
         base.ExitThreadCore();

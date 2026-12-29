@@ -42,13 +42,4 @@ public sealed class AnnotationViewportTests
         Assert.Equal(imageXBefore, imageXAfter);
     }
 
-    [Fact]
-    public void ShouldSkipOwnWindow_SkipsToolWindowsHiddenTitlesAndOverlaysButKeepsEditor()
-    {
-        Assert.True(ScreenGrabber.ShouldSkipOwnWindow(Native.WS_EX_TOOLWINDOW, "", false));
-        Assert.True(ScreenGrabber.ShouldSkipOwnWindow(0, "  ", false));
-        Assert.True(ScreenGrabber.ShouldSkipOwnWindow(0, "Overlay", true));
-        Assert.False(ScreenGrabber.ShouldSkipOwnWindow(0, "또또캡처 - 주석 편집", false));
-        Assert.False(ScreenGrabber.ShouldSkipOwnWindow(0, "또또캡처 - 보관함", false));
-    }
 }

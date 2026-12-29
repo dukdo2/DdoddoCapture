@@ -107,7 +107,7 @@ internal sealed class SettingsForm : Form
         layout.SetColumnSpan(historyHelp, 2);
         layout.RowCount++;
 
-        // 단축키 7종
+        // 단축키 8종
         var keyGroup = new ThemedCard("단축키 (버튼을 누른 뒤 바꿀 키를 누르세요)") { Margin = new Padding(3, 12, 3, 0) };
         var keyGrid = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Fill };
         HotkeySlot[] order =
@@ -115,7 +115,7 @@ internal sealed class SettingsForm : Form
             HotkeySlot.Trigger, HotkeySlot.Free,
             HotkeySlot.Window, HotkeySlot.Full,
             HotkeySlot.Monitor, HotkeySlot.ToggleShape,
-            HotkeySlot.Cancel,
+            HotkeySlot.Cancel, HotkeySlot.History,
         ];
         for (int i = 0; i < order.Length; i++)
         {
@@ -135,7 +135,7 @@ internal sealed class SettingsForm : Form
             EndRecording();
             _edit.ResetToDefault();
             RefreshKeyButtons();
-            SetStatus("단축키를 기본값(PrtSc, 1, 2, 3, 4, Tab, Esc)으로 되돌렸습니다. 확인을 눌러야 저장됩니다.", false);
+            SetStatus("단축키를 기본값(PrtSc, 1, 2, 3, 4, Tab, Esc, 5)으로 되돌렸습니다. 확인을 눌러야 저장됩니다.", false);
         };
         keyGrid.Controls.Add(reset, 3, 3);
         keyGroup.Controls.Add(keyGrid);

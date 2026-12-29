@@ -168,18 +168,19 @@ internal static class ClipboardHelper
     /// 일반 비트맵과 PNG 를 함께 넣는다. PNG 형식이 있어야 자유형 캡처의 투명 부분이 살아 있는 프로그램이 있다.
     /// 다른 프로그램이 클립보드를 잡고 있으면 몇 번 다시 시도한다.
     /// </summary>
-    public static bool SetImage(Bitmap image)
+    /// <param name="png">이미 인코딩한 PNG 바이트. 없으면 한 번 인코딩한다.</param>
+    public static bool SetImage(Bitmap image, byte[]? png = null)
     {
+        png ??= PngCodec.Encode(image);
         for (int i = 0; i < 5; i++)
         {
             try
             {
                 var data = new DataObject();
                 data.SetData(DataFormats.Bitmap, true, image);
-                var png = new MemoryStream();
-                image.Save(png, ImageFormat.Png);
-                png.Position = 0;
-                data.SetData("PNG", false, png);
+                // copy: true 로 넣으면 클립보드가 내용을 바로 가져가므로 스트림은 이 안에서 닫아도 된다.
+                using var pngStream = new MemoryStream(png, writable: false);
+                data.SetData("PNG", false, pngStream);
                 Clipboard.SetDataObject(data, true);
                 return true;
             }

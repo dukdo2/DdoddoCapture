@@ -45,16 +45,34 @@ internal sealed class KeyboardHook : IDisposable
         return true;
     }
 
-    private IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam)
+    /// <summary>
+    /// 이 키를 훅이 처리해야 하는지. 호출 키이거나, 캡처 화면이 떠 있을 때 그 화면이 쓰는 키(단축키·방향키)면 true.
+    /// 모든 키 입력마다 불리므로 할당 없이 가볍게 판단한다.
+    /// </summary>
+    internal static bool IsRelevantKey(HotkeyConfig config, int vkCode, bool overlayActive)
+    {
+        var key = (Keys)vkCode;
+        if ((config.Trigger & Keys.KeyCode) == key) return true;
+        return overlayActive && IsOverlayKey(config, key);
+    }
+
+    private IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam) => HandleKey(nCode, wParam, lParam);
+
+    /// <summary>훅 본체. 등록된 단축키가 아니면 구조체를 읽지 않고 바로 다음 훅으로 넘긴다.</summary>
+    internal IntPtr HandleKey(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode >= 0 && !SuspendCapture)
         {
+            // KBDLLHOOKSTRUCT 의 첫 필드가 vkCode 이므로 4바이트만 읽는다.
+            var vk = Marshal.ReadInt32(lParam);
+            var config = Hotkeys;
+            if (!IsRelevantKey(config, vk, OverlayKeyFilter != null))
+                return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
+
             var msg = (int)wParam;
-            var data = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-            var key = (Keys)(int)data.vkCode;
+            var key = (Keys)vk;
             bool down = msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN;
             bool up = msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP;
-            var config = Hotkeys;
             var trigger = config.Trigger;
 
             if ((trigger & Keys.KeyCode) == key)

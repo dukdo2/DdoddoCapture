@@ -1,8 +1,8 @@
 namespace DdoddoCapture;
 
-public enum HotkeySlot { Trigger, Free, Window, Full, Monitor, ToggleShape, Cancel }
+public enum HotkeySlot { Trigger, Free, Window, Full, Monitor, ToggleShape, Cancel, History }
 
-internal enum OverlayAction { None, Free, Window, Full, Monitor, ToggleShape, Cancel }
+internal enum OverlayAction { None, Free, Window, Full, Monitor, ToggleShape, Cancel, History }
 
 /// <summary>
 /// 캡처에 쓰는 단축키 7종. 호출 키만 Ctrl/Alt/Shift 와 함께 쓸 수 있고, 나머지는 캡처 화면 안에서 한 키로 쓴다.
@@ -17,12 +17,13 @@ internal sealed class HotkeyConfig
     public Keys Monitor { get; set; } = Keys.D4;
     public Keys ToggleShape { get; set; } = Keys.Tab;
     public Keys Cancel { get; set; } = Keys.Escape;
+    public Keys History { get; set; } = Keys.D5;
 
     public static readonly HotkeySlot[] AllSlots =
-        [HotkeySlot.Trigger, HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel];
+        [HotkeySlot.Trigger, HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel, HotkeySlot.History];
 
     public static readonly HotkeySlot[] OverlaySlots =
-        [HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel];
+        [HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel, HotkeySlot.History];
 
     public static HotkeyConfig CreateDefault() => new();
 
@@ -36,7 +37,8 @@ internal sealed class HotkeyConfig
         HotkeySlot.Full => Full,
         HotkeySlot.Monitor => Monitor,
         HotkeySlot.ToggleShape => ToggleShape,
-        _ => Cancel,
+        HotkeySlot.Cancel => Cancel,
+        _ => History,
     };
 
     public void Set(HotkeySlot slot, Keys keys)
@@ -49,7 +51,8 @@ internal sealed class HotkeyConfig
             case HotkeySlot.Full: Full = keys; break;
             case HotkeySlot.Monitor: Monitor = keys; break;
             case HotkeySlot.ToggleShape: ToggleShape = keys; break;
-            default: Cancel = keys; break;
+            case HotkeySlot.Cancel: Cancel = keys; break;
+            default: History = keys; break;
         }
     }
 
@@ -68,7 +71,8 @@ internal sealed class HotkeyConfig
         HotkeySlot.Full => "전체 화면",
         HotkeySlot.Monitor => "현재 모니터",
         HotkeySlot.ToggleShape => "모양 전환",
-        _ => "취소",
+        HotkeySlot.Cancel => "취소",
+        _ => "보관함",
     };
 
     // ── 표시 ──
@@ -203,6 +207,15 @@ internal sealed class HotkeyConfig
     {
         foreach (var slot in AllSlots)
             if (Validate(slot, Get(slot)) != null) Set(slot, DefaultFor(slot));
+        // 구버전 설정에는 History가 없고, 일부 설정에는 None 또는 D5를 쓰는 슬롯이 있을 수 있다.
+        // 보관함 기본 키를 우선 사용하고, 충돌 시 첫 사용 가능한 F키로 복구한다.
+        if (FindConflict(HotkeySlot.History, History) != null)
+        {
+            var fallback = Enumerable.Range((int)Keys.F1, (int)Keys.F24 - (int)Keys.F1 + 1)
+                .Select(value => (Keys)value)
+                .FirstOrDefault(key => FindConflict(HotkeySlot.History, key) == null);
+            if (fallback != Keys.None) History = fallback;
+        }
         if (FindDuplicates().Count == 0) return;
         foreach (var slot in OverlaySlots)
         {
@@ -224,7 +237,8 @@ internal sealed class HotkeyConfig
                 HotkeySlot.Full => OverlayAction.Full,
                 HotkeySlot.Monitor => OverlayAction.Monitor,
                 HotkeySlot.ToggleShape => OverlayAction.ToggleShape,
-                _ => OverlayAction.Cancel,
+                HotkeySlot.Cancel => OverlayAction.Cancel,
+                _ => OverlayAction.History,
             };
         }
         return OverlayAction.None;

@@ -29,13 +29,17 @@ internal sealed class OverlayForm : Form
     private static readonly Color Accent = Color.FromArgb(0, 168, 232);
 
     private readonly ScreenSnapshot _snap;
-    private readonly Bitmap _dim;
+    private readonly SolidBrush _dimBrush = new(Color.FromArgb(120, 0, 0, 0)); // 정지 화면 위에 덮는 반투명 막
     private CaptureMode _mode;
     private bool _pressed;
     private readonly bool _showMagnifier;
     private readonly float _scale;
     private readonly Font _font;
     private readonly Font _smallFont;
+    private readonly Font _titleFont;
+    private readonly Font _hintFont;
+    private readonly Font _cardFont;
+    private readonly Font _keyFont;
 
     private bool _lasso;
     private bool _dragging;
@@ -50,8 +54,6 @@ internal sealed class OverlayForm : Form
     private string? _commandPressed;
     private bool _finished;
     private readonly HotkeyConfig _hotkeys;
-    private readonly int _historyCount;
-    private readonly int _historyMax;
 
     /// <summary>캡처가 끝나면 결과, 취소하면 null.</summary>
     public event Action<CaptureResult?>? Completed;
@@ -66,12 +68,9 @@ internal sealed class OverlayForm : Form
     public CaptureMode Mode => _mode;
     public bool Lasso => _lasso;
 
-    public OverlayForm(ScreenSnapshot snap, CaptureMode mode, bool lasso, bool showMagnifier,
-        HotkeyConfig hotkeys, int historyCount, int historyMax)
+    public OverlayForm(ScreenSnapshot snap, CaptureMode mode, bool lasso, bool showMagnifier, HotkeyConfig hotkeys)
     {
         _hotkeys = hotkeys;
-        _historyCount = historyCount;
-        _historyMax = historyMax;
         _snap = snap;
         _mode = mode;
         _lasso = lasso;
@@ -87,20 +86,14 @@ internal sealed class OverlayForm : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
         Bounds = snap.VirtualBounds;
 
-        _dim = new Bitmap(snap.Image.Width, snap.Image.Height, PixelFormat.Format32bppPArgb);
-        using (var g = Graphics.FromImage(_dim))
-        {
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.DrawImageUnscaled(snap.Image, 0, 0);
-            g.CompositingMode = CompositingMode.SourceOver;
-            using var b = new SolidBrush(Color.FromArgb(120, 0, 0, 0));
-            g.FillRectangle(b, 0, 0, _dim.Width, _dim.Height);
-        }
-
         var cursorScreen = Screen.FromPoint(Cursor.Position);
         _scale = Math.Max(1f, GetScale(cursorScreen));
         _font = new Font("맑은 고딕", 15f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
         _smallFont = new Font("맑은 고딕", 12f * _scale, GraphicsUnit.Pixel);
+        _titleFont = new Font("맑은 고딕", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        _hintFont = new Font("맑은 고딕", 11.5f * _scale, GraphicsUnit.Pixel);
+        _cardFont = new Font("맑은 고딕", 12.5f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        _keyFont = new Font("맑은 고딕", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
         _mouse = ToClient(Cursor.Position);
         _hintRect = ComputeHintRect(cursorScreen.Bounds);
     }
@@ -162,6 +155,10 @@ internal sealed class OverlayForm : Form
         {
             case OverlayAction.Cancel:
                 Finish(null);
+                return true;
+            case OverlayAction.History:
+                Finish(null);
+                HistoryRequested?.Invoke();
                 return true;
             case OverlayAction.Free:
                 SwitchMode(CaptureMode.Free);
@@ -355,12 +352,25 @@ internal sealed class OverlayForm : Form
             var r = Rectangle.Intersect(ToClient(w.Bounds), ClientArea);
             if (r.Width <= 0 || r.Height <= 0) continue;
             _hover = r;
-            _hoverLabel = string.IsNullOrWhiteSpace(w.Title) ? $"{r.Width} × {r.Height}" : $"{Shorten(w.Title, 40)}  {r.Width} × {r.Height}";
+            _hoverLabel = WindowLabel(w.Title, w.ClassName, r.Width, r.Height);
             return;
         }
         var m = MonitorAt(_mouse);
         _hover = m;
         _hoverLabel = $"모니터  {m.Width} × {m.Height}";
+    }
+
+    /// <summary>창 위에 띄우는 라벨. 제목이 없으면 작업 표시줄 같은 알려진 창 이름, 없으면 크기만 보여 준다.</summary>
+    internal static string WindowLabel(string? title, string? className, int width, int height)
+    {
+        string size = $"{width} × {height}";
+        if (!string.IsNullOrWhiteSpace(title)) return $"{Shorten(title.Trim(), 40)}  {size}";
+        string? name = className switch
+        {
+            "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" => "작업 표시줄",
+            _ => null,
+        };
+        return name == null ? size : $"{name}  {size}";
     }
 
     private static string Shorten(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
@@ -496,8 +506,12 @@ internal sealed class OverlayForm : Form
         var clip = e.ClipRectangle;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
+        // 정지 화면을 그대로 옮긴 뒤 반투명 검은 막을 덮는다(전체 화면 크기의 어두운 사본을 따로 만들지 않는다).
         g.CompositingMode = CompositingMode.SourceCopy;
-        g.DrawImage(_dim, clip, clip, GraphicsUnit.Pixel);
+        g.DrawImage(_snap.Image, clip, clip, GraphicsUnit.Pixel);
+        g.CompositingMode = CompositingMode.SourceOver;
+        g.FillRectangle(_dimBrush, clip);
+        g.CompositingMode = CompositingMode.SourceCopy;
 
         if (_dragging && _lasso)
         {
@@ -638,10 +652,10 @@ internal sealed class OverlayForm : Form
         g.FillPath(bg, path);
         using (var border = new Pen(Color.FromArgb(150, Accent), Math.Max(1f, _scale))) g.DrawPath(border, path);
         g.SmoothingMode = SmoothingMode.None;
-        var titleFont = new Font("맑은 고딕", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
-        var hintFont = new Font("맑은 고딕", 11.5f * _scale, GraphicsUnit.Pixel);
-        var cardFont = new Font("맑은 고딕", 12.5f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
-        var keyFont = new Font("맑은 고딕", 14f * _scale, FontStyle.Bold, GraphicsUnit.Pixel);
+        var titleFont = _titleFont;
+        var hintFont = _hintFont;
+        var cardFont = _cardFont;
+        var keyFont = _keyFont;
         const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
         try
         {
@@ -651,7 +665,7 @@ internal sealed class OverlayForm : Form
             g.FillEllipse(dot, header.X, header.Y + (int)(6 * _scale), (int)(7 * _scale), (int)(7 * _scale));
             var titleW = Math.Max(1, rects["history"].X - header.X - (int)(16 * _scale));
             TextRenderer.DrawText(g, "또또캡처 · 캡처 방식 선택", titleFont, new Rectangle(header.X + (int)(12 * _scale), header.Y, titleW, header.Height), Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-            DrawHeaderButton(g, rects["history"], $"보관함 ({_historyCount}/{_historyMax})", "history", hintFont);
+            DrawHeaderButton(g, rects["history"], $"보관함 ({HotkeyConfig.Format(_hotkeys.History)})", "history", hintFont);
             DrawHeaderButton(g, rects["options"], "⚙ 옵션", "options", hintFont);
 
             string[] ids = ["free", "window", "full", "monitor"];
@@ -697,7 +711,6 @@ internal sealed class OverlayForm : Form
         }
         finally
         {
-            titleFont.Dispose(); hintFont.Dispose(); cardFont.Dispose(); keyFont.Dispose();
             g.Restore(state);
         }
     }
@@ -784,9 +797,19 @@ internal sealed class OverlayForm : Form
 
         var info = new Rectangle(r.X, r.Y + size, size, r.Height - size);
         using (var bg = new SolidBrush(Color.FromArgb(230, 20, 24, 28))) g.FillRectangle(bg, info);
-        var px = _snap.Image.GetPixel(Math.Clamp(_mouse.X, 0, _snap.Image.Width - 1), Math.Clamp(_mouse.Y, 0, _snap.Image.Height - 1));
+        var px = ReadPixel(_snap.Image, _mouse.X, _mouse.Y);
         var text = $"{_mouse.X + _snap.VirtualBounds.X}, {_mouse.Y + _snap.VirtualBounds.Y}  #{px.R:X2}{px.G:X2}{px.B:X2}";
         TextRenderer.DrawText(g, text, _smallFont, info, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+
+    /// <summary>한 픽셀을 LockBits 로 읽는다(GetPixel 보다 가볍다). 좌표는 이미지 안으로 맞춘다.</summary>
+    internal static Color ReadPixel(Bitmap image, int x, int y)
+    {
+        x = Math.Clamp(x, 0, image.Width - 1);
+        y = Math.Clamp(y, 0, image.Height - 1);
+        var data = image.LockBits(new Rectangle(x, y, 1, 1), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try { return Color.FromArgb(System.Runtime.InteropServices.Marshal.ReadInt32(data.Scan0)); }
+        finally { image.UnlockBits(data); }
     }
 
     private static GraphicsPath RoundRect(Rectangle r, int radius)
@@ -805,9 +828,13 @@ internal sealed class OverlayForm : Form
     {
         if (disposing)
         {
-            _dim.Dispose();
+            _dimBrush.Dispose();
             _font.Dispose();
             _smallFont.Dispose();
+            _titleFont.Dispose();
+            _hintFont.Dispose();
+            _cardFont.Dispose();
+            _keyFont.Dispose();
         }
         base.Dispose(disposing);
     }

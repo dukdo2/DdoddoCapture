@@ -31,6 +31,9 @@ internal sealed class HistoryForm : Form
     private readonly Color _textColor;
     private readonly Color _mutedColor;
     private readonly List<Button> _linkButtons = [];
+    private readonly Font _uiFont = new("맑은 고딕", 10f);
+    private readonly Font _boldFont;
+    private readonly Font _toastIconFont;
     private Bitmap? _currentImage;
     private int _shownId = -1;
     private bool _refreshing;
@@ -50,7 +53,9 @@ internal sealed class HistoryForm : Form
         Text = "또또캡처 보관함";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
-        Font = new Font("맑은 고딕", 10f);
+        Font = _uiFont;
+        _boldFont = new Font(_uiFont, FontStyle.Bold);
+        _toastIconFont = new Font(_uiFont.FontFamily, 12f, FontStyle.Bold);
         ClientSize = new Size(960, 580);
         MinimumSize = new Size(860, 500);
         StartPosition = FormStartPosition.CenterScreen;
@@ -124,7 +129,7 @@ internal sealed class HistoryForm : Form
 
         // 복사 알림: 창 아래쪽 가운데에 잠깐 뜨는 알약 모양 안내
         _toast = new Panel { Visible = false, Size = new Size(290, 44), BackColor = ColorTranslator.FromHtml("#1F2328") };
-        _toastIcon = new Label { Location = new Point(14, 0), Size = new Size(24, 44), TextAlign = ContentAlignment.MiddleCenter, Font = new Font(Font.FontFamily, 12f, FontStyle.Bold) };
+        _toastIcon = new Label { Location = new Point(14, 0), Size = new Size(24, 44), TextAlign = ContentAlignment.MiddleCenter, Font = _toastIconFont };
         _toastText = new Label { Location = new Point(42, 0), Size = new Size(236, 44), TextAlign = ContentAlignment.MiddleLeft };
         _toast.Controls.Add(_toastIcon);
         _toast.Controls.Add(_toastText);
@@ -310,7 +315,7 @@ internal sealed class HistoryForm : Form
 
         int tx = thumbBox.Right + pad;
         var textBounds = new Rectangle(tx, e.Bounds.Y + pad, e.Bounds.Right - tx - pad, e.Bounds.Height - pad * 2);
-        using var bold = new Font(Font, FontStyle.Bold);
+        var bold = _boldFont;
         var top = new Rectangle(textBounds.X, textBounds.Y, textBounds.Width, textBounds.Height / 3);
         var mid = new Rectangle(textBounds.X, top.Bottom, textBounds.Width, textBounds.Height / 3);
         var low = new Rectangle(textBounds.X, mid.Bottom, textBounds.Width, textBounds.Height / 3);
@@ -423,12 +428,17 @@ internal sealed class HistoryForm : Form
         try
         {
             using var image = item.LoadImage();
-            using var editor = new AnnotationForm(image, _settings.ThemeMode)
+            using var editor = new AnnotationForm(image, _settings.ThemeMode, AppSettings.NormalizeStrokeWidth(_settings.AnnotationStrokeWidth))
             {
-                // 원본은 그대로 두고 편집본을 보관함 맨 앞에 새 항목으로 넣는다(목록은 Changed 가 갱신한다).
-                SavedToHistory = edited =>
+                StrokeWidthChanged = width =>
                 {
-                    _store.AddEdited(edited, item);
+                    _settings.AnnotationStrokeWidth = AppSettings.NormalizeStrokeWidth(width);
+                    try { _settings.Save(); } catch (Exception ex) { Log.Write("굵기 설정 저장 실패: " + ex.Message); }
+                },
+                // 원본은 그대로 두고 편집본을 보관함 맨 앞에 새 항목으로 넣는다(목록은 Changed 가 갱신한다).
+                SavedToHistory = (edited, png) =>
+                {
+                    _store.AddEdited(edited, item, png);
                     ShowToast("편집한 이미지를 보관함에 저장했습니다", true);
                 },
                 PinRequested = _pin,
@@ -627,6 +637,16 @@ internal sealed class HistoryForm : Form
         path.CloseFigure();
         _toast.Region?.Dispose();
         _toast.Region = new Region(path);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (!disposing) return;
+        // 컨트롤이 정리된 뒤에 글꼴을 놓는다.
+        _boldFont.Dispose();
+        _toastIconFont.Dispose();
+        _uiFont.Dispose();
     }
 
     /// <summary>마우스를 올리면 포커스를 받아 휠 신호를 받는 가운데 패널.</summary>
