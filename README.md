@@ -33,7 +33,8 @@
 - 최근 캡처를 1-100장까지 보관해요. 기본값은 20장이며, 마우스 휠이나 위·아래 키로 살펴볼 수 있어요.
 - `Shift` 또는 `Ctrl`을 눌러 여러 장을 고른 뒤 한 번에 복사하거나 저장해요. 메신저에 붙여넣으면 선택한 이미지가 함께 전달돼요.
 - 보관함에서 `Enter`나 더블클릭으로 바로 편집하고, `P`로 화면에 고정해요. 이미지를 탐색기나 메신저로 끌어다 놓을 수도 있어요. 해상도와 대략의 용량도 함께 보여요.
-- 편집 창에는 화살표 `1`, 사각형 `2`, 형광펜 `3`, 모자이크 `4`, 번호 `5`, 글자 `6`, 자르기 `7` 도구가 있어요. 8가지 색과 세 단계의 선 굵기(얇게·보통·굵게)를 고를 수 있고, `Ctrl+휠`로 확대하거나 축소해요.
+- 편집 창에는 화살표 `1`, 사각형 `2`, 형광펜 `3`, 모자이크 `4`, 번호 `5`, 글자 `6`, 자르기 `7`, 텍스트 선택 `8` 도구가 있어요. 8가지 색과 세 단계의 선 굵기(얇게·보통·굵게)를 고를 수 있고, `Ctrl+휠`로 확대하거나 축소해요.
+- 편집 창과 보관함의 `텍스트 복사`(`Ctrl+Shift+C`)로 캡처한 화면의 글자를 복사하고, 텍스트 선택(`8`)으로 원하는 글자만 끌어서 복사할 수 있어요. 글자 인식은 Windows에 내장된 기능으로 PC 안에서만 처리하며, 이미지를 밖으로 보내지 않아요.
 - 번호 도구는 클릭할 때마다 `1, 2, 3...` 순서로 배지를 놓고, 글자 도구는 입력한 문구를 색 바탕 라벨로 넣어요. 모자이크는 4K 화면도 바로 처리해요.
 - 자르기를 한 뒤에도 `Ctrl+Z`로 되돌리거나 `R`로 초기화하면 원본으로 돌아가요. 되돌리기는 100단계까지 돼요. 편집한 이미지는 새 항목으로 저장돼 원본이 남아요.
 - `화면에 고정`을 누르면 캡처를 항상 위 창으로 띄워 두고 참고할 수 있어요. 끌어서 옮기고, 휠로 크기를, `Ctrl+휠`로 투명도를 바꾸고, `Esc`나 더블클릭으로 닫아요. 캡처 알림과 편집 창에서도 바로 고정할 수 있어요.
@@ -53,7 +54,7 @@
 
 ## English
 
-**DdoddoCapture** is a lightweight screenshot tool for Windows 10/11. Press `PrtSc` to choose a region, window, full screen, or monitor. Captures are copied to the clipboard and kept in a recent history. Edit with arrows, rectangles, a highlighter, numbered badges, text labels, mosaic blur, and crop, in three stroke widths with 100-step undo; the original stays in history. Pin any capture on screen as an always-on-top window, and drag images from the history straight into other apps. The self-contained installer and portable build include the required .NET components (not code-signed yet, so Windows SmartScreen may ask you to click "More info -> Run" on first launch). No ads or sign-in.
+**DdoddoCapture** is a lightweight screenshot tool for Windows 10/11. Press `PrtSc` to choose a region, window, full screen, or monitor. Captures are copied to the clipboard and kept in a recent history. Edit with arrows, rectangles, a highlighter, numbered badges, text labels, mosaic blur, and crop, in three stroke widths with 100-step undo; the original stays in history. Copy text from any capture offline using built-in Windows OCR (`Ctrl+Shift+C` or Text Select `8`)—images never leave your PC. Pin any capture on screen as an always-on-top window, and drag images from the history straight into other apps. The self-contained installer and portable build include the required .NET components (not code-signed yet, so Windows SmartScreen may ask you to click "More info -> Run" on first launch). No ads or sign-in.
 
 ## 라이선스
 

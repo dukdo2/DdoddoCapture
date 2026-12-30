@@ -17,15 +17,15 @@ internal sealed class HistoryForm : Form
     private readonly Label _empty = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "보관된 캡처가 없습니다.\n캡처하면 이곳에 최근 캡처가 쌓입니다." };
     private readonly Label _count = new() { AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(12, 8, 6, 0) };
     private readonly Button _copyButton = new() { Text = "복사 (Ctrl+C)", AutoSize = true };
+    private readonly Button _copyTextButton = new() { Text = "텍스트 복사", AutoSize = true, MinimumSize = new Size(100, 28) };
+    private readonly ContextMenuStrip _itemMenu = new();
+    private readonly ToolTip _toolTip = new();
     private readonly Button _saveButton = new() { Text = "저장 (Ctrl+S)", AutoSize = true };
     private readonly Button _editButton = new() { Text = "편집 (Enter)", AutoSize = true };
     private readonly Button _pinButton = new() { Text = "화면에 고정 (P)", AutoSize = true };
     private readonly Button _deleteButton = new() { Text = "삭제 (Delete)", AutoSize = true };
     private readonly Button _clearButton = new() { Text = "비우기", AutoSize = true };
-    private readonly Panel _toast;
-    private readonly Label _toastIcon;
-    private readonly Label _toastText;
-    private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 2000 };
+    private readonly PillToast _toast = new();
     private readonly Panel _bottomBar;
     private readonly Color _selectColor;
     private readonly Color _textColor;
@@ -33,11 +33,15 @@ internal sealed class HistoryForm : Form
     private readonly List<Button> _linkButtons = [];
     private readonly Font _uiFont = new("맑은 고딕", 10f);
     private readonly Font _boldFont;
-    private readonly Font _toastIconFont;
     private Bitmap? _currentImage;
     private int _shownId = -1;
     private bool _refreshing;
     private Point? _previewDragStart;
+    private bool _readingText;
+
+    /// <summary>글자 인식과 클립보드 쓰기. 시험에서는 바꿔 끼운다.</summary>
+    internal Func<Bitmap, Task<OcrExtractionResult>> RecognizeText = OcrService.RecognizeAsync;
+    internal Func<string, bool> CopyText = ClipboardHelper.SetText;
 
     internal HistoryForm(CaptureHistoryStore store, AppSettings settings, Action showOptions, Action showNotes, Action showAbout,
         Action<Bitmap>? pin = null)
@@ -55,7 +59,6 @@ internal sealed class HistoryForm : Form
         AutoScaleDimensions = new SizeF(96f, 96f);
         Font = _uiFont;
         _boldFont = new Font(_uiFont, FontStyle.Bold);
-        _toastIconFont = new Font(_uiFont.FontFamily, 12f, FontStyle.Bold);
         ClientSize = new Size(960, 580);
         MinimumSize = new Size(860, 500);
         StartPosition = FormStartPosition.CenterScreen;
@@ -100,11 +103,34 @@ internal sealed class HistoryForm : Form
         };
         _preview.DoubleClick += (_, _) => EditCurrent();
 
+        // 오른쪽 클릭 메뉴: 고르지 않은 항목을 누르면 그 항목만 고른 뒤 띄운다.
+        var menuCopy = new ToolStripMenuItem("복사", null, (_, _) => CopySelected()) { ShortcutKeyDisplayString = "Ctrl+C" };
+        var menuCopyText = new ToolStripMenuItem("텍스트 복사", null, (_, _) => CopySelectedText()) { ShortcutKeyDisplayString = "Ctrl+Shift+C" };
+        _itemMenu.Items.Add(menuCopy);
+        _itemMenu.Items.Add(menuCopyText);
+        _itemMenu.Opening += (_, e) =>
+        {
+            int selected = _list.SelectedIndices.Count;
+            menuCopy.Enabled = selected >= 1;
+            menuCopyText.Enabled = selected == 1 && !_readingText;
+            e.Cancel = selected == 0;
+        };
+        _list.ContextMenuStrip = _itemMenu;
+        _preview.ContextMenuStrip = _itemMenu;
+        _list.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Right) return;
+            int index = _list.IndexFromPoint(e.Location);
+            if (index >= 0 && !_list.GetSelected(index)) SelectOnly(index);
+        };
+
         // 위: 작업 버튼
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 8, 8, 6), WrapContents = true };
-        foreach (var b in new[] { _copyButton, _saveButton, _editButton, _pinButton, _deleteButton, _clearButton }) toolbar.Controls.Add(b);
+        foreach (var b in new[] { _copyButton, _copyTextButton, _saveButton, _editButton, _pinButton, _deleteButton, _clearButton }) toolbar.Controls.Add(b);
+        _toolTip.SetToolTip(_copyTextButton, "고른 캡처 1장의 글자 복사 (Ctrl+Shift+C)");
         toolbar.Controls.Add(_count);
         _copyButton.Click += (_, _) => CopySelected();
+        _copyTextButton.Click += (_, _) => CopySelectedText();
         _saveButton.Click += (_, _) => SaveSelected();
         _editButton.Click += (_, _) => EditCurrent();
         _pinButton.Click += (_, _) => PinSelected();
@@ -128,15 +154,9 @@ internal sealed class HistoryForm : Form
         Controls.Add(_bottomBar);
 
         // 복사 알림: 창 아래쪽 가운데에 잠깐 뜨는 알약 모양 안내
-        _toast = new Panel { Visible = false, Size = new Size(290, 44), BackColor = ColorTranslator.FromHtml("#1F2328") };
-        _toastIcon = new Label { Location = new Point(14, 0), Size = new Size(24, 44), TextAlign = ContentAlignment.MiddleCenter, Font = _toastIconFont };
-        _toastText = new Label { Location = new Point(42, 0), Size = new Size(236, 44), TextAlign = ContentAlignment.MiddleLeft };
-        _toast.Controls.Add(_toastIcon);
-        _toast.Controls.Add(_toastText);
         Controls.Add(_toast);
         _toast.BringToFront();
-        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toast.Visible = false; };
-        Resize += (_, _) => PositionToast();
+        Resize += (_, _) => _toast.Reposition();
 
         ThemeHelper.Apply(this, settings.ThemeMode);
         ThemeHelper.SetPrimary(_copyButton, true);
@@ -155,8 +175,6 @@ internal sealed class HistoryForm : Form
         FormClosed += (_, _) =>
         {
             _store.Changed -= OnStoreChanged;
-            _toastTimer.Stop();
-            _toastTimer.Dispose();
             _preview.Image = null;
             _currentImage?.Dispose();
             _currentImage = null;
@@ -257,6 +275,8 @@ internal sealed class HistoryForm : Form
         _editButton.Enabled = selected == 1; // 여러 장은 한꺼번에 편집할 수 없다.
         _pinButton.Enabled = has && _pin != null;
         _clearButton.Enabled = _store.Count > 0;
+        _copyTextButton.Enabled = selected == 1 && !_readingText; // 글자 복사는 한 장씩.
+        _copyTextButton.Text = _readingText ? "읽는 중…" : "텍스트 복사";
         _empty.Visible = _store.Count == 0;
         _preview.Visible = _store.Count > 0;
         _caption.Visible = _store.Count > 0;
@@ -330,7 +350,8 @@ internal sealed class HistoryForm : Form
     // ── 동작 ──
     private void OnFormKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Control && e.KeyCode == Keys.C) { CopySelected(); Handled(e); }
+        if (e.Control && e.Shift && e.KeyCode == Keys.C) { CopySelectedText(); Handled(e); }
+        else if (e.Control && e.KeyCode == Keys.C) { CopySelected(); Handled(e); }
         else if (e.Control && e.KeyCode == Keys.S) { SaveSelected(); Handled(e); }
         else if (e.Control && e.KeyCode == Keys.A) { SelectAll(); Handled(e); }
         else if (e.KeyCode == Keys.Delete) { DeleteSelected(); Handled(e); }
@@ -376,6 +397,35 @@ internal sealed class HistoryForm : Form
         {
             Log.Write("보관함 복사 실패: " + ex.Message);
             ShowToast("복사하지 못했습니다", false);
+        }
+    }
+
+    /// <summary>고른 캡처 1장의 글자를 읽어 클립보드에 복사한다. 읽는 동안 단추를 잠근다.</summary>
+    private async void CopySelectedText()
+    {
+        if (_readingText || _list.SelectedIndices.Count != 1 || Current is not { } item) return;
+        _readingText = true;
+        UpdateLabels();
+        try
+        {
+            ShowToast("글자를 읽는 중…", null);
+            Task<OcrExtractionResult> reading;
+            using (var image = item.LoadImage()) reading = RecognizeText(image); // 픽셀은 바로 복사해 간다.
+            var result = await reading;
+            if (IsDisposed) return; // 그사이 닫았으면 클립보드를 건드리지 않는다.
+            var (message, success) = OcrService.CopyNotice(result);
+            if (success && !CopyText(result.FullText)) (message, success) = ("복사하지 못했습니다.", false);
+            ShowToast(message, success);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("보관함 글자 복사 실패: " + ex.Message);
+            if (!IsDisposed) ShowToast(OcrService.FailedMessage, false);
+        }
+        finally
+        {
+            _readingText = false;
+            if (!IsDisposed) UpdateLabels();
         }
     }
 
@@ -612,34 +662,7 @@ internal sealed class HistoryForm : Form
     }
 
     // ── 알림 ──
-    private void ShowToast(string text, bool success)
-    {
-        _toast.BackColor = success && _dark ? ColorTranslator.FromHtml("#E6EDF3") : ColorTranslator.FromHtml(success ? "#1F2328" : "#9A1B24");
-        _toastIcon.Text = success ? "✓" : "✕";
-        _toastIcon.ForeColor = success && _dark ? Color.FromArgb(30, 90, 55) : ColorTranslator.FromHtml("#54D187");
-        _toastText.Text = text;
-        _toastText.ForeColor = success && _dark ? Color.FromArgb(32, 36, 40) : Color.White;
-        PositionToast();
-        _toast.Visible = true;
-        _toast.BringToFront();
-        _toastTimer.Stop();
-        _toastTimer.Start();
-    }
-
-    private void PositionToast()
-    {
-        _toast.Left = (ClientSize.Width - _toast.Width) / 2;
-        _toast.Top = ClientSize.Height - _bottomBar.Height - _toast.Height - 18;
-        using var path = new GraphicsPath();
-        const int r = 22;
-        path.AddArc(0, 0, r, r, 180, 90);
-        path.AddArc(_toast.Width - r, 0, r, r, 270, 90);
-        path.AddArc(_toast.Width - r, _toast.Height - r, r, r, 0, 90);
-        path.AddArc(0, _toast.Height - r, r, r, 90, 90);
-        path.CloseFigure();
-        _toast.Region?.Dispose();
-        _toast.Region = new Region(path);
-    }
+    private void ShowToast(string text, bool? success) => _toast.Display(text, success, _dark, _bottomBar.Height);
 
     protected override void Dispose(bool disposing)
     {
@@ -647,7 +670,8 @@ internal sealed class HistoryForm : Form
         if (!disposing) return;
         // 컨트롤이 정리된 뒤에 글꼴을 놓는다.
         _boldFont.Dispose();
-        _toastIconFont.Dispose();
+        _itemMenu.Dispose();
+        _toolTip.Dispose();
         _uiFont.Dispose();
     }
 

@@ -2,7 +2,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- 글자 인식(Windows.Media.Ocr)을 쓰려고 Windows SDK 판을 지정한다. 아래 줄은 실행 가능한 최소 Windows 10 판. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Nullable>enable</Nullable>
@@ -10,7 +12,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>DdoddoCapture</AssemblyName>
     <RootNamespace>DdoddoCapture</RootNamespace>
-    <Version>1.2.1</Version>
+    <Version>1.3.0</Version>
     <Product>또또캡처</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
@@ -18,5 +20,4 @@
   <ItemGroup>
     <InternalsVisibleTo Include="DdoddoCapture.Tests" />
   </ItemGroup>
-
 </Project>

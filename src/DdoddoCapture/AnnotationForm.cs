@@ -35,6 +35,19 @@ internal sealed class AnnotationForm : Form
     private float _zoom = 1f;
     private Rectangle _view; // 지금 보이는 영역(원본 이미지 좌표). 자르기를 하면 줄어든다.
 
+    // 글자 복사. 인식 결과와 선택 영역의 좌표는 지금 보이는 영역(_view) 기준이다.
+    private readonly PillToast _toast = new();
+    private readonly Button _copyTextButton;
+    private Task<OcrExtractionResult>? _ocrTask; // 주석·자르기가 바뀌기 전까지 다시 쓴다.
+    private OcrExtractionResult? _textResult;    // 텍스트 선택 도구가 화면에 보여 주는 결과.
+    private RectangleF? _textSelection;
+    private AnnotationTool _toolBeforeText = AnnotationTool.Arrow;
+    private bool _closed;
+
+    /// <summary>글자 인식과 클립보드 쓰기. 시험에서는 바꿔 끼운다.</summary>
+    internal Func<Bitmap, Task<OcrExtractionResult>> RecognizeText = OcrService.RecognizeAsync;
+    internal Func<string, bool> CopyText = ClipboardHelper.SetText;
+
     /// <summary>편집 저장을 누르면 합성된 이미지를 넘긴다. 원본은 그대로 두고 보관함에 새 항목으로 넣을 때 쓴다.</summary>
     [System.ComponentModel.Browsable(false), System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<Bitmap, byte[]>? SavedToHistory { get; set; }
@@ -74,6 +87,10 @@ internal sealed class AnnotationForm : Form
         AddTool(toolRow, "번호 (5)", AnnotationTool.StepNumber);
         AddTool(toolRow, "글자 (6)", AnnotationTool.Text);
         AddTool(toolRow, "자르기 (7)", AnnotationTool.Crop);
+        AddTool(toolRow, "텍스트 선택 (8)", AnnotationTool.TextSelect);
+        _copyTextButton = AddButton(toolRow, "텍스트 복사", CopyAllText);
+        _toolTip.SetToolTip(_toolButtons[AnnotationTool.TextSelect], "이미지 속 글자를 끌어서 골라 복사");
+        _toolTip.SetToolTip(_copyTextButton, "이미지 속 글자 전체 복사 (Ctrl+Shift+C)");
         toolRow.Controls.Add(new Label { Width = 10, Height = 28, Margin = new Padding(0) });
         toolRow.Controls.Add(new Label { Text = "굵기", AutoSize = true, Margin = new Padding(4, 7, 4, 0) });
         for (int i = 0; i < AnnotationModel.StrokeWidths.Count; i++)
@@ -130,6 +147,9 @@ internal sealed class AnnotationForm : Form
         _viewport.AutoScroll = true;
         _viewport.Controls.Add(_canvas);
         Controls.Add(_viewport); Controls.Add(actionRow); Controls.Add(toolRow);
+        Controls.Add(_toast);
+        _toast.BringToFront();
+        Resize += (_, _) => _toast.Reposition();
         KeyDown += OnEditorKeyDown;
         KeyUp += (_, e) => { if (e.KeyCode == Keys.Space) { _spaceDown = false; UpdateCanvasCursor(); } };
         Shown += (_, _) => Fit();
@@ -152,6 +172,7 @@ internal sealed class AnnotationForm : Form
         Keys.D5 or Keys.NumPad5 => AnnotationTool.StepNumber,
         Keys.D6 or Keys.NumPad6 => AnnotationTool.Text,
         Keys.D7 or Keys.NumPad7 => AnnotationTool.Crop,
+        Keys.D8 or Keys.NumPad8 => AnnotationTool.TextSelect,
         _ => null,
     };
 
@@ -170,7 +191,9 @@ internal sealed class AnnotationForm : Form
         }
         bool handled = true;
         if (e.KeyCode == Keys.Space) { _spaceDown = true; UpdateCanvasCursor(); }
-        if (e.Control && e.KeyCode == Keys.Z) Undo();
+        if (e.Control && e.Shift && e.KeyCode == Keys.C) CopyAllText();
+        else if (e.Control && e.KeyCode == Keys.C && _tool == AnnotationTool.TextSelect) CopySelectedText();
+        else if (e.Control && e.KeyCode == Keys.Z) Undo();
         else if (e.Control && e.KeyCode == Keys.S) SaveEdited();
         else if (e.Control && (e.KeyCode is Keys.Oemplus or Keys.Add)) ZoomAt(_zoom * 1.15f, CenterAnchor());
         else if (e.Control && (e.KeyCode is Keys.OemMinus or Keys.Subtract)) ZoomAt(_zoom / 1.15f, CenterAnchor());
@@ -186,8 +209,18 @@ internal sealed class AnnotationForm : Form
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.P) PinCurrent();
         else if (e.Modifiers == Keys.None && e.KeyCode == Keys.Escape)
         {
-            // 그리던 중이면 그리기만 취소하고, 아니면 창을 닫는다.
-            if (_dragging) { _dragging = false; _canvas.Capture = false; _canvas.Invalidate(); }
+            // 그리던 중이면 그리기만 취소한다. 텍스트 선택 도구에서는 선택 해제, 도구 끝내기 순서. 그 밖에는 창을 닫는다.
+            if (_dragging)
+            {
+                _dragging = false; _canvas.Capture = false;
+                if (_tool == AnnotationTool.TextSelect) _textSelection = null;
+                _canvas.Invalidate();
+            }
+            else if (_tool == AnnotationTool.TextSelect)
+            {
+                if (_textSelection != null) { _textSelection = null; _canvas.Invalidate(); }
+                else SelectTool(_toolBeforeText);
+            }
             else Close();
         }
         else handled = false;
@@ -261,13 +294,18 @@ internal sealed class AnnotationForm : Form
             _canvas.Cursor = Cursors.SizeAll; _canvas.Capture = true; return;
         }
         if (e.Button != MouseButtons.Left) return;
-        _canvas.Focus(); _start = _current = ToImage(e.Location); _dragging = true; _canvas.Invalidate();
+        _canvas.Focus(); _start = _current = ToImage(e.Location); _dragging = true;
+        if (_tool == AnnotationTool.TextSelect) _textSelection = null;
+        _canvas.Invalidate();
     }
 
     private void CanvasMouseMove(object? sender, MouseEventArgs e)
     {
         if (_panning) { MarkInteractive(); _viewport.AutoScrollPosition = new Point(Math.Max(0, _panScrollStart.X - (e.X - _panStart.X)), Math.Max(0, _panScrollStart.Y - (e.Y - _panStart.Y))); return; }
-        if (_dragging) { _current = ToImage(e.Location); _canvas.Invalidate(); }
+        if (!_dragging) return;
+        _current = ToImage(e.Location);
+        if (_tool == AnnotationTool.TextSelect) _textSelection = DragSelection();
+        _canvas.Invalidate();
     }
 
     private void CanvasMouseUp(object? sender, MouseEventArgs e)
@@ -276,6 +314,7 @@ internal sealed class AnnotationForm : Form
         if (!_dragging || e.Button != MouseButtons.Left) return;
         _dragging = false;
         _current = ToImage(e.Location);
+        if (_tool == AnnotationTool.TextSelect) { FinishTextSelection(); return; }
         var item = BuildAnnotation();
         if (item == null) { _canvas.Invalidate(); return; }
         if (item.Tool == AnnotationTool.Text)
@@ -291,6 +330,7 @@ internal sealed class AnnotationForm : Form
     /// <summary>지금 도구와 드래그로 주석 하나를 만든다. 자르기는 끝점 픽셀까지 포함한다.</summary>
     private Annotation? BuildAnnotation() => _tool switch
     {
+        AnnotationTool.TextSelect => null,
         AnnotationTool.Crop => new Annotation(AnnotationTool.Crop, DragCrop().Location, new Point(DragCrop().Right, DragCrop().Bottom), _color),
         AnnotationTool.StepNumber => new Annotation(_tool, _current, _current, _color, CurrentWidth, null, _model.NextStepNumber),
         AnnotationTool.Text => new Annotation(_tool, _current, _current, _color, CurrentWidth, "-"),
@@ -305,7 +345,8 @@ internal sealed class AnnotationForm : Form
         return Rectangle.Intersect(Rectangle.FromLTRB(r.Left, r.Top, r.Right + 1, r.Bottom + 1), _view);
     }
 
-    private void UpdateCanvasCursor() => _canvas.Cursor = _spaceDown ? Cursors.SizeAll : Cursors.Cross;
+    private void UpdateCanvasCursor()
+        => _canvas.Cursor = _spaceDown ? Cursors.SizeAll : _tool == AnnotationTool.TextSelect ? Cursors.IBeam : Cursors.Cross;
 
     private void AddTool(Control bar, string text, AnnotationTool tool)
         => _toolButtons[tool] = AddButton(bar, text, () => SelectTool(tool));
@@ -320,11 +361,16 @@ internal sealed class AnnotationForm : Form
 
     private void SelectTool(AnnotationTool tool)
     {
+        if (tool == AnnotationTool.TextSelect && _tool != AnnotationTool.TextSelect) _toolBeforeText = _tool;
         _tool = tool;
+        _textSelection = null;
         // 색을 직접 고르지 않았다면 형광펜은 노랑, 나머지는 빨강으로 맞춘다.
         if (!_colorChosen) SelectColor(AnnotationModel.Palette[tool == AnnotationTool.Highlighter ? 2 : 0]);
         UpdateToolHighlight();
         UpdateWidthHighlight();
+        UpdateCanvasCursor();
+        _canvas.Invalidate();
+        if (tool == AnnotationTool.TextSelect) ShowTextBoxes();
     }
 
     private void SelectWidth(int level) => SetStrokeWidth(AnnotationModel.StrokeForLevel(level));
@@ -394,12 +440,17 @@ internal sealed class AnnotationForm : Form
     {
         _mosaics.Retain(_model.Items);
         UpdateHistoryButtons();
+        // 이미지가 달라졌으니 읽어 둔 글자를 버린다(모자이크로 가린 글자가 남아 복사되지 않게).
+        _ocrTask = null;
+        _textResult = null;
+        _textSelection = null;
         if (cropChanged)
         {
             _view = _model.CropBounds(_source.Size) ?? new Rectangle(Point.Empty, _source.Size);
             Fit();
         }
         _canvas.Invalidate();
+        if (_tool == AnnotationTool.TextSelect) ShowTextBoxes();
     }
 
     private void PaintAnnotations(object? sender, PaintEventArgs e)
@@ -422,6 +473,7 @@ internal sealed class AnnotationForm : Form
         g.TranslateTransform(-_view.X, -_view.Y);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         foreach (var item in _model.Items) AnnotationRenderer.Draw(g, item, _source, _mosaics);
+        if (_tool == AnnotationTool.TextSelect) DrawTextBoxes(g);
         if (_dragging) DrawPreview(g);
     }
 
@@ -429,6 +481,12 @@ internal sealed class AnnotationForm : Form
     {
         switch (_tool)
         {
+            case AnnotationTool.TextSelect:
+                {
+                    using var dash = new Pen(Color.FromArgb(37, 99, 235), 1f / Math.Max(_zoom, 0.25f)) { DashStyle = DashStyle.Dash };
+                    g.DrawRectangle(dash, AnnotationModel.Normalize(_start, _current));
+                    break;
+                }
             case AnnotationTool.Crop:
                 DrawCropPreview(g);
                 break;
@@ -467,6 +525,123 @@ internal sealed class AnnotationForm : Form
         var tag = new RectangleF(keep.X, Math.Max(_view.Y, keep.Y - size.Height - 4f / Math.Max(_zoom, 0.25f)), size.Width + 8f / Math.Max(_zoom, 0.25f), size.Height + 2f / Math.Max(_zoom, 0.25f));
         using (var bg = new SolidBrush(Color.FromArgb(230, 20, 24, 28))) g.FillRectangle(bg, tag);
         g.DrawString(label, font, Brushes.White, tag.X + 4f / Math.Max(_zoom, 0.25f), tag.Y + 1f / Math.Max(_zoom, 0.25f));
+    }
+
+    // ── 글자 복사 ──
+
+    private void Notify(string message, bool? success) => _toast.Display(message, success, ThemeHelper.IsDark(_themeMode));
+
+    /// <summary>지금 저장될 모습(주석·자르기 반영)의 글자를 읽는다. 바뀐 것이 없으면 읽어 둔 결과를 쓴다.</summary>
+    private Task<OcrExtractionResult> ReadTextAsync()
+    {
+        // 읽는 중이거나 제대로 읽은 결과는 다시 쓰고, 실패한 결과는 다시 시도한다.
+        if (_ocrTask is { } cached && (!cached.IsCompleted || (cached.IsCompletedSuccessfully && cached.Result.ErrorMessage == null)))
+            return cached;
+        using var image = Render();
+        return _ocrTask = RecognizeText(image);
+    }
+
+    /// <summary>이미지의 글자를 모두 클립보드에 복사한다.</summary>
+    private async void CopyAllText()
+    {
+        if (!_copyTextButton.Enabled) return;
+        _copyTextButton.Enabled = false;
+        try
+        {
+            var reading = ReadTextAsync();
+            if (!reading.IsCompleted) Notify("글자를 읽는 중…", null);
+            var result = await reading;
+            if (_closed || IsDisposed) return; // 그사이 닫았으면 클립보드를 건드리지 않는다.
+            var (message, success) = OcrService.CopyNotice(result);
+            if (success && !CopyText(result.FullText)) (message, success) = ("복사하지 못했습니다.", false);
+            Notify(message, success);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("글자 복사 실패: " + ex.Message);
+            if (!_closed && !IsDisposed) Notify(OcrService.FailedMessage, false);
+        }
+        finally { if (!IsDisposed) _copyTextButton.Enabled = true; }
+    }
+
+    /// <summary>텍스트 선택 도구를 켰을 때 인식한 글자 자리를 보여 준다.</summary>
+    private async void ShowTextBoxes()
+    {
+        try
+        {
+            var reading = ReadTextAsync();
+            if (!reading.IsCompleted) Notify("글자를 읽는 중…", null);
+            var result = await reading;
+            if (_closed || IsDisposed || _tool != AnnotationTool.TextSelect || reading != _ocrTask) return;
+            _textResult = result;
+            if (result.ErrorMessage != null) Notify(result.ErrorMessage, false);
+            else if (!result.HasText) Notify(OcrService.NoTextMessage, false);
+            else Notify("복사할 글자를 끌어서 선택하세요", null);
+            _canvas.Invalidate();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("글자 인식 표시 실패: " + ex.Message);
+            if (!_closed && !IsDisposed) Notify(OcrService.FailedMessage, false);
+        }
+    }
+
+    private RectangleF DragSelection()
+    {
+        var r = AnnotationModel.Normalize(_start, _current);
+        return new RectangleF(r.X - _view.X, r.Y - _view.Y, r.Width, r.Height);
+    }
+
+    /// <summary>끌기를 마치면 걸친 글자를 바로 복사한다. 그냥 누른 것(화면에서 3px 미만)은 선택 해제.</summary>
+    private void FinishTextSelection()
+    {
+        var area = DragSelection();
+        bool click = area.Width * _zoom < 3 && area.Height * _zoom < 3;
+        _textSelection = click ? null : area;
+        _canvas.Invalidate();
+        if (!click) CopySelectedText();
+    }
+
+    private void CopySelectedText()
+    {
+        if (_textResult is not { HasText: true } result)
+        {
+            if (_textResult == null) Notify("글자를 읽는 중…", null);
+            else Notify(_textResult.ErrorMessage ?? OcrService.NoTextMessage, false);
+            return;
+        }
+        if (_textSelection is not { } area) { Notify("복사할 글자를 먼저 끌어서 선택하세요", false); return; }
+        var text = OcrService.ExtractTextInRect(result, area);
+        if (text.Length == 0) { Notify("선택한 곳에 글자가 없습니다.", false); return; }
+        bool copied = CopyText(text);
+        Notify(copied ? "선택한 글자를 복사했습니다" : "복사하지 못했습니다.", copied);
+    }
+
+    private void DrawTextBoxes(Graphics g)
+    {
+        if (_textResult is not { } result) return;
+        var selected = _textSelection is { } area ? OcrService.WordsInRect(result, area).ToHashSet() : [];
+        float line = 1f / Math.Max(_zoom, 0.25f);
+        // 밝은 이미지와 어두운 이미지 모두에서 보이는 파랑을 반투명하게 얹는다.
+        using var idleFill = new SolidBrush(Color.FromArgb(38, 14, 165, 233));
+        using var idleEdge = new Pen(Color.FromArgb(170, 14, 165, 233), line);
+        using var pickedFill = new SolidBrush(Color.FromArgb(120, 37, 99, 235));
+        using var pickedEdge = new Pen(Color.FromArgb(240, 37, 99, 235), line * 1.5f);
+        foreach (var word in result.Words)
+        {
+            var box = word.Bounds;
+            box.Offset(_view.X, _view.Y);
+            box.Inflate(1, 1);
+            bool picked = selected.Contains(word);
+            g.FillRectangle(picked ? pickedFill : idleFill, box);
+            g.DrawRectangle(picked ? pickedEdge : idleEdge, box.X, box.Y, box.Width, box.Height);
+        }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _closed = true;
+        base.OnFormClosed(e);
     }
 
     private sealed class AnnotationCanvas : Control

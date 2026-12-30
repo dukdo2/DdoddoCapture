@@ -24,6 +24,15 @@ internal static class Program
             return 0;
         }
 
+        // 시험용: 이미지 파일의 글자를 읽어 텍스트 파일로 남긴다(배포본에서 글자 인식이 되는지 확인). 클립보드는 건드리지 않는다.
+        if (args.Length == 3 && args[0] == "--ocr-selftest")
+        {
+            using var image = new Bitmap(args[1]);
+            var result = OcrService.RecognizeAsync(image).GetAwaiter().GetResult();
+            File.WriteAllText(args[2], result.ErrorMessage ?? $"[{result.LanguageTag}] {result.Lines.Count}{Environment.NewLine}{result.FullText}");
+            return result.ErrorMessage == null ? 0 : 1;
+        }
+
         using var mutex = new Mutex(true, @"Local\DdoddoCapture.SingleInstance", out bool first);
         if (!first)
         {
@@ -182,6 +191,25 @@ internal static class ClipboardHelper
                 using var pngStream = new MemoryStream(png, writable: false);
                 data.SetData("PNG", false, pngStream);
                 Clipboard.SetDataObject(data, true);
+                return true;
+            }
+            catch (ExternalException)
+            {
+                Thread.Sleep(60);
+            }
+        }
+        return false;
+    }
+
+    /// <summary>글을 클립보드에 넣는다. 빈 글은 넣지 않는다.</summary>
+    public static bool SetText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        for (int i = 0; i < 5; i++)
+        {
+            try
+            {
+                Clipboard.SetText(text, TextDataFormat.UnicodeText);
                 return true;
             }
             catch (ExternalException)

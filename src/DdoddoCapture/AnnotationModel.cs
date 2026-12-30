@@ -3,7 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace DdoddoCapture;
 
-internal enum AnnotationTool { Arrow, Rectangle, Mosaic, Highlighter, StepNumber, Text, Crop }
+/// <summary><see cref="TextSelect"/> 는 주석을 남기지 않는, 이미지 속 글자를 골라 복사하는 도구다.</summary>
+internal enum AnnotationTool { Arrow, Rectangle, Mosaic, Highlighter, StepNumber, Text, Crop, TextSelect }
 
 /// <summary>
 /// Stroke 가 비어 있으면(기본값) 팔레트 첫 색(빨강)으로 그린다. 모자이크·자르기는 색을 쓰지 않는다.
