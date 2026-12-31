@@ -28,6 +28,9 @@ internal sealed class TrayContext : ApplicationContext
     private bool _busy;
     private bool _annotationOpen;
     private bool _exiting;
+    private bool _recordingSelection;
+    private ScreenRecorder? _recorder;
+    private RecordingHudForm? _recordingHud;
     private int _delayRemaining;
     private CaptureMode _delayedMode;
 
@@ -82,6 +85,8 @@ internal sealed class TrayContext : ApplicationContext
             modes[1].Item.Text = plainPrtSc ? "창 캡처 (Alt+PrtSc)" : "창 캡처";
             modes[2].Item.Text = plainPrtSc ? "전체 화면 캡처 (Ctrl+PrtSc)" : "전체 화면 캡처";
         };
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("화면 녹화…", null, (_, _) => Later(BeginRecordingSelection));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("저장 폴더 열기", null, (_, _) => OpenSaveFolder());
         menu.Items.Add("옵션…", null, (_, _) => ShowSettings());
@@ -219,9 +224,14 @@ internal sealed class TrayContext : ApplicationContext
             CloseToast();
             var sw = Stopwatch.StartNew();
             var snap = ScreenGrabber.Grab(_settings.IncludeCursor);
-            var overlay = new OverlayForm(snap, mode, _settings.LastLasso, _settings.ShowMagnifier, _settings.Hotkeys);
+            var overlay = new OverlayForm(snap, mode, _recordingSelection ? false : _settings.LastLasso, _settings.ShowMagnifier, _settings.Hotkeys);
             overlay.HistoryRequested += () => _invoker.BeginInvoke(ShowHistory);
             overlay.SettingsRequested += () => _invoker.BeginInvoke(ShowSettings);
+            overlay.RecordingRequested += () =>
+            {
+                _recordingSelection = true;
+                try { _invoker.BeginInvoke(() => RunNow(CaptureMode.Free)); } catch (InvalidOperationException) { }
+            };
             overlay.Completed += result =>
             {
                 _hook.OverlayKeyFilter = null;
@@ -236,7 +246,18 @@ internal sealed class TrayContext : ApplicationContext
                 });
                 _busy = false;
                 Remember(overlay.Mode, overlay.Lasso);
-                if (result != null) Deliver(result);
+                if (_recordingSelection)
+                {
+                    _recordingSelection = false;
+                    if (result?.ScreenBounds is { Width: >= RecordingMath.MinSide, Height: >= RecordingMath.MinSide } bounds)
+                        StartRecording(bounds);
+                    else if (result != null)
+                    {
+                        result.Image.Dispose();
+                        _tray.ShowBalloonTip(3500, "또또캡처", "녹화 영역은 가로와 세로가 각각 64픽셀 이상이어야 합니다.", ToolTipIcon.Info);
+                    }
+                }
+                else if (result != null) Deliver(result);
                 ScheduleMemoryTrim();
             };
             _overlay = overlay;
@@ -250,6 +271,48 @@ internal sealed class TrayContext : ApplicationContext
             _hook.OverlayKeyFilter = null;
             Fail(ex);
         }
+    }
+
+    private void BeginRecordingSelection()
+    {
+        if (_busy) return;
+        _recordingSelection = true;
+        RunNow(CaptureMode.Free);
+    }
+
+    private void StartRecording(Rectangle bounds)
+    {
+        try
+        {
+            Directory.CreateDirectory(_settings.SaveFolder);
+            var region = RecordingMath.EvenRegion(bounds, ScreenGrabber.VirtualScreen);
+            var format = string.Equals(_settings.RecordingFormat, "Gif", StringComparison.OrdinalIgnoreCase) ? RecordingFormat.Gif : RecordingFormat.Mp4;
+            var fps = format == RecordingFormat.Gif ? 12 : Math.Clamp(_settings.RecordingFps, 15, 30);
+            var path = RecordingMath.UniquePath(_settings.SaveFolder, DateTime.Now, format);
+            var recorder = new ScreenRecorder(new RecordingRequest(region, format, fps, path, _settings.IncludeCursor));
+            var hud = new RecordingHudForm(recorder, _settings.ThemeMode);
+            _recorder = recorder;
+            _recordingHud = hud;
+            recorder.Finished += result =>
+            {
+                if (_invoker.IsDisposed || !_invoker.IsHandleCreated) return;
+                try { _invoker.BeginInvoke(() =>
+                {
+                    hud.CloseByApp();
+                    hud.Dispose();
+                    recorder.Dispose();
+                    _recordingHud = null;
+                    _recorder = null;
+                    if (result.Path != null) new RecordingDoneForm(result, _settings.ThemeMode).Show();
+                    else if (result.Reason == RecordingStopReason.Error) Fail(new InvalidOperationException(result.Error ?? "녹화를 저장하지 못했습니다."));
+                }); }
+                catch (InvalidOperationException) { }
+            };
+            recorder.Start();
+            hud.Show();
+            _tray.Text = "또또캡처 - 녹화 중";
+        }
+        catch (Exception ex) { _busy = false; _recorder?.Dispose(); _recorder = null; Fail(ex); }
     }
 
     private void CaptureFullNow()
@@ -521,6 +584,9 @@ internal sealed class TrayContext : ApplicationContext
         _memoryTrimTimer.Dispose();
         _laterActions.Clear();
         _overlay?.Close();
+        _recorder?.Cancel();
+        _recorder?.Wait(TimeSpan.FromSeconds(10));
+        _recordingHud?.CloseByApp();
         CloseToast();
         _settingsForm?.Close();
         _aboutForm?.Close();

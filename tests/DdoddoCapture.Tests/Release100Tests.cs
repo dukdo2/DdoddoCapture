@@ -494,7 +494,7 @@ public sealed class Release100Tests
         var info = typeof(AnnotationModel).Assembly
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion;
-        Assert.StartsWith("1.3.0", info);
-        Assert.Equal(new Version(1, 3, 0, 0), typeof(AnnotationModel).Assembly.GetName().Version);
+        Assert.StartsWith("1.4.0", info);
+        Assert.Equal(new Version(1, 4, 0, 0), typeof(AnnotationModel).Assembly.GetName().Version);
     }
 }

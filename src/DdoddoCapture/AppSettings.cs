@@ -21,6 +21,8 @@ internal sealed class AppSettings
     public string ThemeMode { get; set; } = "system";
     public int DelaySeconds { get; set; }
     public bool OpenAnnotatorAfterCapture { get; set; }
+    public string RecordingFormat { get; set; } = "Mp4";
+    public int RecordingFps { get; set; } = 24;
     /// <summary>보관함에 둘 최근 캡처 개수(1-100).</summary>
     public int MaxHistoryCount { get; set; } = CaptureHistoryStore.DefaultCount;
     /// <summary>편집 창에서 마지막으로 고른 선 굵기(1-24px).</summary>

@@ -1,11 +1,11 @@
 namespace DdoddoCapture;
 
-public enum HotkeySlot { Trigger, Free, Window, Full, Monitor, ToggleShape, Cancel, History }
+public enum HotkeySlot { Trigger, Free, Window, Full, Monitor, ToggleShape, Cancel, History, Recording }
 
-internal enum OverlayAction { None, Free, Window, Full, Monitor, ToggleShape, Cancel, History }
+internal enum OverlayAction { None, Free, Window, Full, Monitor, ToggleShape, Cancel, History, Recording }
 
 /// <summary>
-/// 캡처에 쓰는 단축키 7종. 호출 키만 Ctrl/Alt/Shift 와 함께 쓸 수 있고, 나머지는 캡처 화면 안에서 한 키로 쓴다.
+/// 호출 키와 캡처 화면에서 쓰는 단축키. 호출 키만 Ctrl/Alt/Shift 와 함께 쓸 수 있다.
 /// 값은 <see cref="Keys"/> 조합(키 코드 + 보조 키)이며 설정 파일에는 숫자로 저장된다.
 /// </summary>
 internal sealed class HotkeyConfig
@@ -18,12 +18,13 @@ internal sealed class HotkeyConfig
     public Keys ToggleShape { get; set; } = Keys.Tab;
     public Keys Cancel { get; set; } = Keys.Escape;
     public Keys History { get; set; } = Keys.D5;
+    public Keys Recording { get; set; } = Keys.D6;
 
     public static readonly HotkeySlot[] AllSlots =
-        [HotkeySlot.Trigger, HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel, HotkeySlot.History];
+        [HotkeySlot.Trigger, HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel, HotkeySlot.History, HotkeySlot.Recording];
 
     public static readonly HotkeySlot[] OverlaySlots =
-        [HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel, HotkeySlot.History];
+        [HotkeySlot.Free, HotkeySlot.Window, HotkeySlot.Full, HotkeySlot.Monitor, HotkeySlot.ToggleShape, HotkeySlot.Cancel, HotkeySlot.History, HotkeySlot.Recording];
 
     public static HotkeyConfig CreateDefault() => new();
 
@@ -38,6 +39,7 @@ internal sealed class HotkeyConfig
         HotkeySlot.Monitor => Monitor,
         HotkeySlot.ToggleShape => ToggleShape,
         HotkeySlot.Cancel => Cancel,
+        HotkeySlot.Recording => Recording,
         _ => History,
     };
 
@@ -52,6 +54,7 @@ internal sealed class HotkeyConfig
             case HotkeySlot.Monitor: Monitor = keys; break;
             case HotkeySlot.ToggleShape: ToggleShape = keys; break;
             case HotkeySlot.Cancel: Cancel = keys; break;
+            case HotkeySlot.Recording: Recording = keys; break;
             default: History = keys; break;
         }
     }
@@ -72,6 +75,7 @@ internal sealed class HotkeyConfig
         HotkeySlot.Monitor => "현재 모니터",
         HotkeySlot.ToggleShape => "모양 전환",
         HotkeySlot.Cancel => "취소",
+        HotkeySlot.Recording => "화면 녹화",
         _ => "보관함",
     };
 
@@ -158,6 +162,7 @@ internal sealed class HotkeyConfig
             HotkeySlot.Window => key == Keys.NumPad2,
             HotkeySlot.Full => key == Keys.NumPad3,
             HotkeySlot.Monitor => key == Keys.NumPad4,
+            HotkeySlot.Recording => key == Keys.NumPad6,
             _ => false,
         };
     }
@@ -236,6 +241,7 @@ internal sealed class HotkeyConfig
                 HotkeySlot.Window => OverlayAction.Window,
                 HotkeySlot.Full => OverlayAction.Full,
                 HotkeySlot.Monitor => OverlayAction.Monitor,
+                HotkeySlot.Recording => OverlayAction.Recording,
                 HotkeySlot.ToggleShape => OverlayAction.ToggleShape,
                 HotkeySlot.Cancel => OverlayAction.Cancel,
                 _ => OverlayAction.History,

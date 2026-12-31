@@ -15,6 +15,8 @@ internal sealed class SettingsForm : Form
     private readonly TextBox _pattern = new() { Width = 300 };
     private readonly ThemedComboBox _theme = new() { Width = 180 };
     private readonly ThemedComboBox _delay = new() { Width = 180 };
+    private readonly ThemedComboBox _recordFormat = new() { Width = 180 };
+    private readonly ThemedComboBox _recordFps = new() { Width = 180 };
     private readonly StepperBox _historyCount = new(CaptureHistoryStore.MinCount, CaptureHistoryStore.MaxCountLimit, CaptureHistoryStore.DefaultCount);
     private readonly List<(int Preset, Button Button)> _presetButtons = [];
     private readonly CheckBox _autoSave = new() { Text = "캡처하면 바로 파일로 저장", AutoSize = true };
@@ -70,6 +72,10 @@ internal sealed class SettingsForm : Form
         AddRow(layout, "화면 모드", _theme, null);
         _delay.Items.AddRange(new object[] { "바로 캡처", "3초 지연", "5초 지연" });
         AddRow(layout, "캡처 지연", _delay, null);
+        _recordFormat.Items.AddRange(new object[] { "MP4 (권장)", "GIF" });
+        AddRow(layout, "녹화 형식", _recordFormat, null);
+        _recordFps.Items.AddRange(new object[] { "15 fps", "24 fps", "30 fps" });
+        AddRow(layout, "MP4 프레임", _recordFps, null);
         layout.Controls.Add(new Label(), 0, layout.RowCount);
         layout.Controls.Add(patternHelp, 1, layout.RowCount);
         layout.SetColumnSpan(patternHelp, 2);
@@ -107,7 +113,7 @@ internal sealed class SettingsForm : Form
         layout.SetColumnSpan(historyHelp, 2);
         layout.RowCount++;
 
-        // 단축키 8종
+        // 단축키
         var keyGroup = new ThemedCard("단축키 (버튼을 누른 뒤 바꿀 키를 누르세요)") { Margin = new Padding(3, 12, 3, 0) };
         var keyGrid = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Fill };
         HotkeySlot[] order =
@@ -115,7 +121,7 @@ internal sealed class SettingsForm : Form
             HotkeySlot.Trigger, HotkeySlot.Free,
             HotkeySlot.Window, HotkeySlot.Full,
             HotkeySlot.Monitor, HotkeySlot.ToggleShape,
-            HotkeySlot.Cancel, HotkeySlot.History,
+            HotkeySlot.Cancel, HotkeySlot.History, HotkeySlot.Recording,
         ];
         for (int i = 0; i < order.Length; i++)
         {
@@ -174,6 +180,8 @@ internal sealed class SettingsForm : Form
         _pattern.Text = settings.FileNamePattern;
         _theme.SelectedIndex = AppSettings.NormalizeThemeMode(settings.ThemeMode) switch { "light" => 1, "dark" => 2, _ => 0 };
         _delay.SelectedIndex = AppSettings.NormalizeDelaySeconds(settings.DelaySeconds) switch { 3 => 1, 5 => 2, _ => 0 };
+        _recordFormat.SelectedIndex = string.Equals(settings.RecordingFormat, "Gif", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _recordFps.SelectedIndex = settings.RecordingFps switch { <= 15 => 0, >= 30 => 2, _ => 1 };
         _historyCount.Value = AppSettings.NormalizeMaxHistoryCount(settings.MaxHistoryCount);
         _autoSave.Checked = settings.AutoSave;
         _preview.Checked = settings.ShowPreview;
@@ -303,6 +311,8 @@ internal sealed class SettingsForm : Form
         _settings.FileNamePattern = string.IsNullOrWhiteSpace(_pattern.Text) ? "캡처_{0:yyyyMMdd_HHmmss}" : _pattern.Text.Trim();
         _settings.ThemeMode = _theme.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" };
         _settings.DelaySeconds = _delay.SelectedIndex switch { 1 => 3, 2 => 5, _ => 0 };
+        _settings.RecordingFormat = _recordFormat.SelectedIndex == 1 ? "Gif" : "Mp4";
+        _settings.RecordingFps = _recordFps.SelectedIndex switch { 0 => 15, 2 => 30, _ => 24 };
         _settings.MaxHistoryCount = AppSettings.NormalizeMaxHistoryCount(_historyCount.Value);
         _settings.AutoSave = _autoSave.Checked;
         _settings.ShowPreview = _preview.Checked;

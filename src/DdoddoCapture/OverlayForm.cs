@@ -7,6 +7,7 @@ internal enum CaptureKind { Region, Freeform, Window, FullScreen, Monitor }
 
 internal sealed record CaptureResult(Bitmap Image, CaptureKind Kind, DateTime Time)
 {
+    public Rectangle ScreenBounds { get; init; }
     public string KindName => NameOf(Kind);
 
     public static string NameOf(CaptureKind kind) => kind switch
@@ -54,6 +55,8 @@ internal sealed class OverlayForm : Form
     private string? _commandPressed;
     private bool _finished;
     private readonly HotkeyConfig _hotkeys;
+    private IReadOnlyList<WindowInfo> _hoverWindows = [];
+    private int _hoverWindowIndex;
 
     /// <summary>캡처가 끝나면 결과, 취소하면 null.</summary>
     public event Action<CaptureResult?>? Completed;
@@ -63,6 +66,7 @@ internal sealed class OverlayForm : Form
 
     /// <summary>팝업의 옵션 버튼을 눌렀다. 캡처 화면은 이미 취소 처리된 뒤다.</summary>
     public event Action? SettingsRequested;
+    public event Action? RecordingRequested;
 
     /// <summary>화면에서 마지막으로 고른 방식(자유 또는 창).</summary>
     public CaptureMode Mode => _mode;
@@ -151,6 +155,7 @@ internal sealed class OverlayForm : Form
     public bool HandleKey(Keys key)
     {
         if (_finished) return false;
+        if (_mode == CaptureMode.Window && key == Keys.Tab) { CycleWindow(1); return true; }
         switch (_hotkeys.Resolve(key))
         {
             case OverlayAction.Cancel:
@@ -172,6 +177,10 @@ internal sealed class OverlayForm : Form
             case OverlayAction.Monitor:
                 Finish(Make(MonitorAt(_mouse), CaptureKind.Monitor));
                 return true;
+            case OverlayAction.Recording:
+                Finish(null);
+                RecordingRequested?.Invoke();
+                return true;
             case OverlayAction.ToggleShape:
                 SetShape(!_lasso);
                 return true;
@@ -184,6 +193,20 @@ internal sealed class OverlayForm : Form
             case Keys.Down: NudgeCursor(0, 1); return true;
         }
         return false;
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (!_finished && _mode == CaptureMode.Window) CycleWindow(e.Delta < 0 ? 1 : -1);
+    }
+
+    private void CycleWindow(int direction)
+    {
+        if (_hoverWindows.Count < 2) return;
+        _hoverWindowIndex = (_hoverWindowIndex + direction + _hoverWindows.Count) % _hoverWindows.Count;
+        UpdateWindowHover();
+        InvalidateDecorations();
     }
 
     /// <summary>자유 영역에서 사각형(false)과 자유형(true)을 바꾼다. 드래그 중이거나 창 선택 중에는 무시한다.</summary>
@@ -346,13 +369,21 @@ internal sealed class OverlayForm : Form
             return;
         }
         var screen = new Point(_mouse.X + _snap.VirtualBounds.X, _mouse.Y + _snap.VirtualBounds.Y);
-        foreach (var w in _snap.Windows)
+        _hoverWindows = ScreenGrabber.PickWindowsAt(_snap.Windows, screen);
+        _hoverWindowIndex = Math.Clamp(_hoverWindowIndex, 0, Math.Max(0, _hoverWindows.Count - 1));
+        UpdateWindowHover();
+    }
+
+    private void UpdateWindowHover()
+    {
+        if (_hoverWindows.Count > 0)
         {
-            if (!w.Bounds.Contains(screen)) continue;
+            var w = _hoverWindows[_hoverWindowIndex];
             var r = Rectangle.Intersect(ToClient(w.Bounds), ClientArea);
-            if (r.Width <= 0 || r.Height <= 0) continue;
+            if (r.Width <= 0 || r.Height <= 0) { _hover = null; return; }
             _hover = r;
-            _hoverLabel = WindowLabel(w.Title, w.ClassName, r.Width, r.Height);
+            var count = _hoverWindows.Count > 1 ? $"  ({_hoverWindowIndex + 1}/{_hoverWindows.Count} · Tab/휠로 전환)" : "";
+            _hoverLabel = WindowLabel(w.Title, w.ClassName, r.Width, r.Height) + count;
             return;
         }
         var m = MonitorAt(_mouse);
@@ -398,7 +429,7 @@ internal sealed class OverlayForm : Form
             g.CompositingMode = CompositingMode.SourceCopy;
             g.DrawImage(_snap.OutputImage, new Rectangle(0, 0, r.Width, r.Height), r, GraphicsUnit.Pixel);
         }
-        return new CaptureResult(bmp, kind, _snap.Time);
+        return new CaptureResult(bmp, kind, _snap.Time) { ScreenBounds = new Rectangle(r.X + _snap.VirtualBounds.X, r.Y + _snap.VirtualBounds.Y, r.Width, r.Height) };
     }
 
     private CaptureResult? MakeFreeform(List<Point> points)
@@ -588,9 +619,9 @@ internal sealed class OverlayForm : Form
     {
         int gap = (int)(8 * _scale), side = (int)(14 * _scale);
         int rowY = _hintRect.Y + (int)(31 * _scale), rowH = (int)(61 * _scale);
-        int cellW = (_hintRect.Width - side * 2 - gap * 3) / 4;
+        int cellW = (_hintRect.Width - side * 2 - gap * 4) / 5;
         var result = new Dictionary<string, Rectangle>();
-        string[] ids = ["free", "window", "full", "monitor"];
+        string[] ids = ["free", "window", "full", "monitor", "record"];
         for (int i = 0; i < ids.Length; i++)
             result[ids[i]] = new Rectangle(_hintRect.X + side + i * (cellW + gap), rowY, cellW, rowH);
 
@@ -623,6 +654,7 @@ internal sealed class OverlayForm : Form
             case "window": SwitchMode(CaptureMode.Window); break;
             case "full": Finish(Make(ClientArea, CaptureKind.FullScreen)); break;
             case "monitor": Finish(Make(MonitorAt(_mouse), CaptureKind.Monitor)); break;
+            case "record": Finish(null); RecordingRequested?.Invoke(); break;
             case "tab": SetShape(!_lasso); break;
             case "shapeRect": SetShape(false); break;
             case "shapeLasso": SetShape(true); break;
@@ -668,13 +700,13 @@ internal sealed class OverlayForm : Form
             DrawHeaderButton(g, rects["history"], $"보관함 ({HotkeyConfig.Format(_hotkeys.History)})", "history", hintFont);
             DrawHeaderButton(g, rects["options"], "⚙ 옵션", "options", hintFont);
 
-            string[] ids = ["free", "window", "full", "monitor"];
+            string[] ids = ["free", "window", "full", "monitor", "record"];
             string[] keys =
             [
-                KeyLabel(_hotkeys.Free), KeyLabel(_hotkeys.Window), KeyLabel(_hotkeys.Full), KeyLabel(_hotkeys.Monitor),
+                KeyLabel(_hotkeys.Free), KeyLabel(_hotkeys.Window), KeyLabel(_hotkeys.Full), KeyLabel(_hotkeys.Monitor), KeyLabel(_hotkeys.Recording),
             ];
-            string[] titles = ["자유 영역", "창 선택", "전체 화면", "현재 모니터"];
-            string[] subtitles = [_lasso ? "모양을 그려 캡처" : "드래그해서 캡처", "창을 눌러 캡처", "누르면 바로 캡처", "커서 있는 화면"];
+            string[] titles = ["자유 영역", "창 선택", "전체 화면", "현재 모니터", "화면 녹화"];
+            string[] subtitles = [_lasso ? "모양을 그려 캡처" : "드래그해서 캡처", "창을 눌러 캡처", "누르면 바로 캡처", "커서 있는 화면", "드래그해서 시작"];
             for (int i = 0; i < ids.Length; i++)
             {
                 var r = rects[ids[i]];

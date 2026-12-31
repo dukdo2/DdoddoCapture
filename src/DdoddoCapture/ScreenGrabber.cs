@@ -49,7 +49,7 @@ internal static class ScreenGrabber
         var bmp = new Bitmap(vs.Width, vs.Height, PixelFormat.Format32bppRgb);
         using (var g = Graphics.FromImage(bmp))
         {
-            g.CopyFromScreen(vs.Left, vs.Top, 0, 0, vs.Size, CopyPixelOperation.SourceCopy);
+            g.CopyFromScreen(vs.Left, vs.Top, 0, 0, vs.Size, CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
         }
 
         Bitmap output = bmp;
@@ -134,7 +134,7 @@ internal static class ScreenGrabber
         return bounds.IntersectsWith(virtualBounds);
     }
 
-    private static void DrawCursor(Bitmap target, Point virtualOrigin)
+    internal static void DrawCursor(IntPtr targetDc, Point virtualOrigin)
     {
         var ci = new Native.CURSORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.CURSORINFO>() };
         if (!Native.GetCursorInfo(ref ci) || (ci.flags & Native.CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero)
@@ -151,21 +151,34 @@ internal static class ScreenGrabber
                 if (ii.hbmMask != IntPtr.Zero) Native.DeleteObject(ii.hbmMask);
                 if (ii.hbmColor != IntPtr.Zero) Native.DeleteObject(ii.hbmColor);
             }
-            using var g = Graphics.FromImage(target);
-            var hdc = g.GetHdc();
-            try
-            {
-                Native.DrawIconEx(hdc, ci.ptScreenPos.X - hx - virtualOrigin.X, ci.ptScreenPos.Y - hy - virtualOrigin.Y,
-                    icon, 0, 0, 0, IntPtr.Zero, Native.DI_NORMAL);
-            }
-            finally
-            {
-                g.ReleaseHdc(hdc);
-            }
+            Native.DrawIconEx(targetDc, ci.ptScreenPos.X - hx - virtualOrigin.X, ci.ptScreenPos.Y - hy - virtualOrigin.Y,
+                icon, 0, 0, 0, IntPtr.Zero, Native.DI_NORMAL);
         }
         finally
         {
             Native.DestroyIcon(icon);
         }
+    }
+
+    private static void DrawCursor(Bitmap target, Point virtualOrigin)
+    {
+        using var g = Graphics.FromImage(target);
+        var hdc = g.GetHdc();
+        try { DrawCursor(hdc, virtualOrigin); }
+        finally { g.ReleaseHdc(hdc); }
+    }
+
+    /// <summary>작업 표시줄과 겹친 창도 포함해 커서 아래 창들을 Z-order 우선순위로 반환한다.</summary>
+    internal static IReadOnlyList<WindowInfo> PickWindowsAt(IReadOnlyList<WindowInfo> windows, Point screenPoint)
+    {
+        var hits = windows.Where(w => w.Bounds.Contains(screenPoint)).ToList();
+        if (hits.Count < 2) return hits;
+        int overlayIndex = hits.FindIndex(w => w.ClassName is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
+        if (overlayIndex < 0) return hits;
+        var bar = hits[overlayIndex];
+        var widgets = hits.Where((w, i) => i != overlayIndex && w.Bounds.Width < bar.Bounds.Width * 2 && w.Bounds.Height <= 256)
+            .OrderBy(w => (long)w.Bounds.Width * w.Bounds.Height).ToList();
+        if (widgets.Count == 0) return hits;
+        return widgets.Concat(hits.Where((_, i) => i != overlayIndex && !widgets.Contains(hits[i]))).Append(bar).ToList();
     }
 }
